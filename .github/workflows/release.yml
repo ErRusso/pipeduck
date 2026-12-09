@@ -11,12 +11,8 @@ permissions:
 
 jobs:
   build:
-    name: Validate and archive (GUI ${{ matrix.gui }})
+    name: Validate
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        gui: [ON, OFF]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,26 +22,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake pkg-config libpipewire-0.3-dev libpulse-dev libjson-c-dev \
-            libglib2.0-dev libgtk-4-dev libncurses-dev
+            pkg-config clang libclang-dev libpipewire-0.3-dev libpulse-dev \
+            libgtk-4-dev libadwaita-1-dev
 
-      - name: Configure
-        run: >
-          cmake -S . -B "build-${{ matrix.gui }}"
-          -DCMAKE_BUILD_TYPE=Release
-          -DPIPEDUCK_GUI=${{ matrix.gui }}
-          -DPIPEDUCK_BUILD_TESTS=ON
-          -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/prefix"
-
-      - name: Build
-        run: cmake --build "build-${{ matrix.gui }}" --parallel
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       - name: Test
-        run: ctest --test-dir "build-${{ matrix.gui }}" --output-on-failure
+        run: cargo test --workspace --locked
 
       - name: Install smoke test
         run: |
-          cmake --install "build-${{ matrix.gui }}"
+          make PREFIX="$RUNNER_TEMP/prefix" install
           tests/install_smoke.sh "$RUNNER_TEMP/prefix"
 
   archive:
@@ -66,8 +56,8 @@ jobs:
               || { echo "PKGBUILD pkgver does not match ${version}"; exit 1; }
             head -1 debian/changelog | grep -q "(${version}-" \
               || { echo "debian/changelog does not match ${version}"; exit 1; }
-            grep -q "VERSION ${version}$" CMakeLists.txt \
-              || { echo "CMakeLists.txt version does not match ${version}"; exit 1; }
+            grep -q "^version = \"${version}\"$" Cargo.toml \
+              || { echo "Cargo.toml version does not match ${version}"; exit 1; }
           fi
 
       - name: Create versioned source archive and checksum
@@ -99,9 +89,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential debhelper dpkg-dev fakeroot cmake pkg-config \
-            libpipewire-0.3-dev libpulse-dev libjson-c-dev libglib2.0-dev \
-            libgtk-4-dev libncurses-dev
+            build-essential debhelper dpkg-dev fakeroot make pkg-config \
+            clang libclang-dev libpipewire-0.3-dev libpulse-dev libgtk-4-dev \
+            libadwaita-1-dev
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       - name: Build the package
         run: |

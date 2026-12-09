@@ -1,13 +1,14 @@
 # Maintainer: ErRusso <https://github.com/ErRusso>
 pkgname=pipeduck-git
-pkgver=1.2.1.r0.g0000000
+pkgver=2.0.0.r0.g0000000
 pkgrel=1
 pkgdesc='Automatic audio ducking for PipeWire, controlled from the system tray (git version)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/ErRusso/pipeduck'
 license=('MIT')
-depends=('pipewire' 'pipewire-pulse' 'libpulse' 'json-c' 'glib2' 'gtk4' 'ncurses')
-makedepends=('git' 'cmake' 'pkgconf')
+depends=('pipewire' 'pipewire-pulse' 'libpulse' 'gtk4' 'libadwaita')
+makedepends=('git' 'cargo' 'clang' 'pkgconf')
+options=('!lto')
 provides=('pipeduck')
 conflicts=('pipeduck')
 source=("git+$url.git")
@@ -19,18 +20,23 @@ pkgver() {
     || printf '0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
+prepare() {
+  cd pipeduck
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
 build() {
-  cmake -S pipeduck -B build \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DPIPEDUCK_GUI=ON \
-    -DPIPEDUCK_BUILD_TESTS=OFF \
-    -DPIPEDUCK_DEV_ASSETS_PATH=OFF
-  cmake --build build
+  cd pipeduck
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  make PREFIX=/usr build
 }
 
 package() {
-  DESTDIR="$pkgdir" cmake --install build
-  install -Dm644 pipeduck/LICENSE "$pkgdir/usr/share/licenses/pipeduck/LICENSE"
-  install -Dm644 pipeduck/NOTICE "$pkgdir/usr/share/licenses/pipeduck/NOTICE"
+  cd pipeduck
+  export CARGO_TARGET_DIR=target
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/pipeduck/LICENSE"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/pipeduck/NOTICE"
 }

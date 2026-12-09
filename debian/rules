@@ -1,14 +1,14 @@
 #!/usr/bin/make -f
 
+# Builds with the cargo on PATH (a recent rustup toolchain); see debian/control.
 %:
 	dh $@
 
 override_dh_auto_configure:
-	dh_auto_configure -- \
-		-DCMAKE_BUILD_TYPE=Release \
-		-DPIPEDUCK_GUI=ON \
-		-DPIPEDUCK_BUILD_TESTS=OFF \
-		-DPIPEDUCK_DEV_ASSETS_PATH=OFF
+override_dh_auto_build:
+	$(MAKE) PREFIX=/usr build
 
-# The test suite needs a session bus; CI runs it separately.
 override_dh_auto_test:
+
+override_dh_auto_install:
+	$(MAKE) DESTDIR=$(CURDIR)/debian/pipeduck PREFIX=/usr install

@@ -6,6 +6,44 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-09
+
+PipeDuck is rewritten in Rust. The config file format and the single-instance lock are unchanged,
+so an existing `config.toml` keeps working.
+
+### Added
+
+- A libadwaita settings window (`pipeduck settings`, or "Open settings…" in the tray) with live call
+  and microphone level meters, sliders for every tuning value, source pickers, profiles and a
+  history of recent ducks and problems.
+- A never-duck list (`[[never_duck]]` in the config): apps that always keep playing at full volume.
+- Friendly application names ("Discord" instead of "WEBRTC VoiceEngine / Discord / playStream").
+- Desktop notifications when audio could not be restored (`notifications` in the config), and a
+  "Start at login" switch.
+- Comments in `config.toml` are preserved when PipeDuck saves it.
+
+### Changed
+
+- PipeWire and libpulse are used directly (no `pw-link`, `pactl` or `pw-dump` subprocesses, no
+  json-c, ncurses or hand-written D-Bus code).
+- Apps that re-create their audio stream (Discord does this constantly) are followed by swapping
+  only the voice capture; the route and every app's audio are no longer rebuilt, which removes
+  audible glitches.
+- The monitor volume is set on both channels of the stereo virtual sink.
+- Starting PipeDuck while it is already running opens the running instance's settings window.
+- `select-mic` takes a microphone name (or `default`), no longer an index.
+- The desktop file is installed as `io.github.errusso.PipeDuck.desktop` so desktop notifications are
+  attributed to PipeDuck.
+- A saved call source that disappeared is re-matched to a single remaining stream of the same
+  application instead of waiting forever.
+
+### Removed
+
+- The ncurses and GTK4 tuners (`tune`, `tune-gui`): `pipeduck tune` and `tune-gui` now open the
+  settings window.
+- `route-once`: use `pipeduck route --seconds N`.
+- The C++ code base and CMake build; the project now builds with Cargo (`make` wraps it).
+
 ## [1.2.1] - 2026-12-09
 
 ### Added

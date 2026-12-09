@@ -32,3 +32,6 @@ __pycache__/
 /packaging/arch/*/pkg/
 /packaging/arch/*/*.pkg.tar.*
 /packaging/arch/*/pipeduck/
+
+# Rust build output
+/target/

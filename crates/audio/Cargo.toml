@@ -1,0 +1,13 @@
+[package]
+name = "pipeduck-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PipeDuck audio backend: PipeWire graph and streams, libpulse for stream moves"
+
+[dependencies]
+pipeduck-core = { path = "../core" }
+anyhow.workspace = true
+log.workspace = true
+pipewire = "0.10"
+libpulse-binding = "2"
