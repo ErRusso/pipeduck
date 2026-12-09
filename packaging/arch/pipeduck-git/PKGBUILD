@@ -8,6 +8,7 @@ url='https://github.com/ErRusso/pipeduck'
 license=('MIT')
 depends=('pipewire' 'pipewire-pulse' 'libpulse' 'gtk4' 'libadwaita')
 makedepends=('git' 'cargo' 'clang' 'pkgconf')
+options=('!lto')
 provides=('pipeduck')
 conflicts=('pipeduck')
 source=("git+$url.git")
