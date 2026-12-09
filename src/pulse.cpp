@@ -185,6 +185,14 @@ struct PulseCache::Impl {
     std::atomic<bool> populated{false};
     std::atomic<bool> failed{false};
     std::atomic<uint64_t> revision{0};
+    // Set by an operation's completion callback when the server rejected it.
+    std::atomic<bool> volume_rejected{false};
+
+    static void volume_result_callback(pa_context*, int success, void* userdata) {
+        if (success == 0) {
+            static_cast<Impl*>(userdata)->volume_rejected.store(true);
+        }
+    }
 
     mutable std::mutex mutex;
     std::vector<Sink> sink_data;
@@ -315,8 +323,8 @@ struct PulseCache::Impl {
         }
     }
 
-    void finish_list(ListRequest* request) {
-        {
+    void finish_list(ListRequest* request, bool ok) {
+        if (ok) {
             std::lock_guard<std::mutex> lock(mutex);
             switch (request->facility) {
             case Facility::Sinks:
@@ -344,13 +352,20 @@ struct PulseCache::Impl {
             pa_operation_unref(request->operation);
         }
         delete request;
+        if (!ok && !populated.load()) {
+            // The very first snapshot failed: reconnect instead of serving an
+            // empty graph as if it were real.
+            mark_failed();
+        }
         finish_pending(this);
     }
 
     static void sink_info_callback(pa_context*, const pa_sink_info* info, int eof, void* userdata) {
         auto* request = static_cast<ListRequest*>(userdata);
-        if (eof) {
-            request->self->finish_list(request);
+        if (eof != 0) {
+            // eof < 0 means the query failed: keep the previous snapshot instead
+            // of publishing a partial or empty list.
+            request->self->finish_list(request, eof > 0);
             return;
         }
         if (info == nullptr) {
@@ -366,8 +381,10 @@ struct PulseCache::Impl {
     static void source_info_callback(pa_context*, const pa_source_info* info, int eof,
                                      void* userdata) {
         auto* request = static_cast<ListRequest*>(userdata);
-        if (eof) {
-            request->self->finish_list(request);
+        if (eof != 0) {
+            // eof < 0 means the query failed: keep the previous snapshot instead
+            // of publishing a partial or empty list.
+            request->self->finish_list(request, eof > 0);
             return;
         }
         if (info == nullptr) {
@@ -385,8 +402,10 @@ struct PulseCache::Impl {
     static void sink_input_info_callback(pa_context*, const pa_sink_input_info* info, int eof,
                                          void* userdata) {
         auto* request = static_cast<ListRequest*>(userdata);
-        if (eof) {
-            request->self->finish_list(request);
+        if (eof != 0) {
+            // eof < 0 means the query failed: keep the previous snapshot instead
+            // of publishing a partial or empty list.
+            request->self->finish_list(request, eof > 0);
             return;
         }
         if (info == nullptr) {
@@ -603,7 +622,7 @@ struct PulseCache::Impl {
             failed.store(true);
         } else {
             pa_context_set_state_callback(context, &Impl::state_callback, this);
-            if (pa_context_connect(context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
+            if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) {
                 failed.store(true);
             }
         }
@@ -819,6 +838,11 @@ bool PulseCache::set_source_volume_percent(const std::string& source_name, doubl
     if (!available()) {
         return false;
     }
+    // A rejection of the previous request is reported on the next call so the
+    // caller's retry/backoff logic sees server-side failures too.
+    if (impl_->volume_rejected.exchange(false)) {
+        return false;
+    }
     const double clamped = std::clamp(percent, 0.0, 150.0);
     pa_volume_t volume = static_cast<pa_volume_t>(std::llround(clamped / 100.0 * PA_VOLUME_NORM));
     pa_cvolume channel_volume;
@@ -828,8 +852,9 @@ bool PulseCache::set_source_volume_percent(const std::string& source_name, doubl
         pa_threaded_mainloop_unlock(impl_->mainloop);
         return false;
     }
-    pa_operation* operation = pa_context_set_source_volume_by_name(
-        impl_->context, source_name.c_str(), &channel_volume, nullptr, nullptr);
+    pa_operation* operation =
+        pa_context_set_source_volume_by_name(impl_->context, source_name.c_str(), &channel_volume,
+                                             &Impl::volume_result_callback, impl_.get());
     const bool ok = operation != nullptr;
     if (operation != nullptr) {
         pa_operation_unref(operation);

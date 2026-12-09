@@ -41,6 +41,12 @@ struct CliOptions {
     std::optional<std::string> profile_name;
     unsigned seconds = 5;
     bool yes_really_route = false;
+
+    bool has_setting_overrides() const {
+        return duck_percent.has_value() || vad_threshold.has_value() ||
+               mic_vad_threshold.has_value() || hold_ms.has_value() || fade_ms.has_value() ||
+               trigger.has_value();
+    }
 };
 
 CliOptions parse_cli(int argc, char** argv);

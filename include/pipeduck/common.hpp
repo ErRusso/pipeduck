@@ -46,6 +46,12 @@ std::optional<std::string> getenv_string(const char* name);
 std::filesystem::path config_dir();
 std::filesystem::path config_path();
 std::filesystem::path runtime_dir();
+// Path of the lock file that enforces a single running PipeDuck instance.
+std::string instance_lock_path();
+// Takes the exclusive single-instance lock and returns its descriptor (keep it
+// open for the lifetime of the process). Throws std::runtime_error, naming the
+// holder when known, if another PipeDuck instance already holds it.
+int acquire_instance_lock();
 std::string unique_instance_name(const std::string& prefix);
 
 std::string format_double(double value, int precision);

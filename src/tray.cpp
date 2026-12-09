@@ -192,7 +192,6 @@ struct TrayApp {
     guint sni_registration = 0;
     guint menu_registration = 0;
     guint registration_timer = 0;
-    guint idle_source = 0;
     guint refresh_timer = 0;
     guint name_owner = 0;
     std::string service_name;
@@ -214,12 +213,18 @@ struct TrayApp {
     std::optional<std::string> source_label;
     std::optional<std::string> mic_label;
     bool quitting = false;
+    // A stop was requested and the worker has not reported back yet. Only the
+    // final events (restore failures, stopped, fatal) are applied meanwhile.
+    bool stop_requested = false;
     // An incomplete restore leaves streams attached to an abandoned sink.
     // The toggle stays actionable: activating it sweeps those streams back to
     // the default sink before starting a new session.
     bool restore_failed = false;
     std::chrono::steady_clock::time_point last_toggle{};
     uint32_t menu_revision = 1;
+    GVariant* cached_layout = nullptr;
+    uint32_t cached_layout_revision = 0;
+    std::chrono::steady_clock::time_point cached_layout_time{};
     uint64_t last_cache_revision = 0;
     std::optional<std::filesystem::file_time_type> last_config_mtime;
 
@@ -229,9 +234,6 @@ struct TrayApp {
         stop_worker();
         if (registration_timer != 0) {
             g_source_remove(registration_timer);
-        }
-        if (idle_source != 0) {
-            g_source_remove(idle_source);
         }
         if (refresh_timer != 0) {
             g_source_remove(refresh_timer);
@@ -256,6 +258,9 @@ struct TrayApp {
         }
         if (lock_fd >= 0) {
             close(lock_fd);
+        }
+        if (cached_layout != nullptr) {
+            g_variant_unref(cached_layout);
         }
     }
 
@@ -473,7 +478,7 @@ std::string microphone_group_key(const Source& source) {
 std::vector<GVariant*> source_children(bool enabled) {
     std::vector<GVariant*> items;
     try {
-        const PulseCtl pulse;
+        const PulseCtl pulse(false);
         const auto inputs = pulse.sink_inputs();
 
         std::map<std::string, std::vector<const SinkInput*>> groups;
@@ -529,11 +534,11 @@ std::vector<GVariant*> mic_children(const Config& config, bool enabled) {
     std::vector<GVariant*> items;
     std::string default_source;
     try {
-        default_source = PulseCtl{}.default_source_name();
+        default_source = PulseCtl{false}.default_source_name();
     } catch (const std::exception&) {
     }
     try {
-        const PulseCtl pulse;
+        const PulseCtl pulse(false);
         const auto sources = pulse.sources();
 
         std::map<std::string, std::vector<const Source*>> groups;
@@ -618,7 +623,7 @@ std::vector<GVariant*> profile_children(const Config& config, bool enabled) {
     return items;
 }
 
-GVariant* build_root_layout(TrayApp& app) {
+GVariant* build_root_layout_uncached(TrayApp& app) {
     Config config;
     try {
         config = Config::load_or_default();
@@ -663,6 +668,26 @@ GVariant* build_root_layout(TrayApp& app) {
     // the top-level menu entries. This is what libdbusmenu, ksni and the GNOME
     // AppIndicator extension expect.
     return make_item(0, "", true, std::nullopt, make_children(items));
+}
+
+// Hosts call GetLayout/GetGroupProperties/GetProperty repeatedly for one menu
+// opening. Build the layout once per menu revision (with a short expiry as a
+// safety net) instead of re-reading the config and querying PulseAudio each time.
+// Returns a new reference.
+GVariant* build_root_layout(TrayApp& app) {
+    const auto now = std::chrono::steady_clock::now();
+    if (app.cached_layout != nullptr && app.cached_layout_revision == app.menu_revision &&
+        now - app.cached_layout_time < std::chrono::seconds(2)) {
+        return g_variant_ref(app.cached_layout);
+    }
+    GVariant* fresh = g_variant_ref_sink(build_root_layout_uncached(app));
+    if (app.cached_layout != nullptr) {
+        g_variant_unref(app.cached_layout);
+    }
+    app.cached_layout = fresh;
+    app.cached_layout_revision = app.menu_revision;
+    app.cached_layout_time = now;
+    return g_variant_ref(fresh);
 }
 
 GVariant* find_item(GVariant* item, int wanted) {
@@ -710,7 +735,7 @@ GVariant* build_submenu_layout(TrayApp& app, int parent) {
         return found;
     }
     std::vector<GVariant*> empty;
-    return make_item(parent, "", true, std::nullopt, make_children(empty));
+    return g_variant_ref_sink(make_item(parent, "", true, std::nullopt, make_children(empty)));
 }
 
 GVariant* find_props_in_children(GVariant* children, int wanted);
@@ -907,7 +932,9 @@ void TrayApp::post_event(const DuckingEvent& event) {
         queue.push_back({generation, event});
     }
     if (!idle_scheduled.exchange(true)) {
-        idle_source = g_idle_add(
+        // The source id is deliberately not stored: this runs on the worker
+        // thread, and idle_scheduled alone guards against duplicates.
+        g_idle_add(
             [](gpointer data) -> gboolean {
                 static_cast<TrayApp*>(data)->dispatch_events();
                 return G_SOURCE_REMOVE;
@@ -918,7 +945,6 @@ void TrayApp::post_event(const DuckingEvent& event) {
 
 void TrayApp::dispatch_events() {
     idle_scheduled.store(false);
-    idle_source = 0;
     std::vector<QueuedEvent> events;
     {
         std::lock_guard<std::mutex> lock(queue_mutex);
@@ -930,6 +956,13 @@ void TrayApp::dispatch_events() {
             continue;
         }
         const auto& event = queued.event;
+        const bool terminal =
+            event.type == DuckingEventType::RestoreFailed ||
+            (event.type == DuckingEventType::Message &&
+             (event.message == "__stopped__" || starts_with(event.message, "__fatal__")));
+        if (stop_requested && !terminal) {
+            continue;
+        }
         const auto apply = [&](const TrayReduction& reduction) {
             state = reduction.status.state;
             message = reduction.status.message;
@@ -938,6 +971,7 @@ void TrayApp::dispatch_events() {
 
         if (event.type == DuckingEventType::Message && event.message == "__stopped__") {
             worker_active.store(false);
+            stop_requested = false;
             if (worker.joinable()) {
                 worker.join();
             }
@@ -947,6 +981,7 @@ void TrayApp::dispatch_events() {
         }
         if (event.type == DuckingEventType::Message && starts_with(event.message, "__fatal__")) {
             worker_active.store(false);
+            stop_requested = false;
             if (worker.joinable()) {
                 worker.join();
             }
@@ -1026,20 +1061,15 @@ void TrayApp::request_toggle() {
         return;
     }
     if (worker_active.load()) {
+        // Never join the worker on the main loop: restoring streams can take
+        // seconds and the tray must keep answering D-Bus meanwhile. The worker
+        // reports back with a "stopped" event, which finishes the transition
+        // and keeps an incomplete restore visible.
         state = TrayRunState::Stopping;
         message = "Stopping ducking...";
-        notify_changed();
-        stop_worker();
-        // Apply the worker's final events synchronously: an incomplete restore
-        // must remain visible instead of being overwritten with "Off".
-        dispatch_events();
-        ++generation;
-        {
-            std::lock_guard<std::mutex> lock(queue_mutex);
-            queue.clear();
-        }
-        if (state != TrayRunState::Error) {
-            message = "Off";
+        stop_requested = true;
+        if (worker_stop != nullptr) {
+            worker_stop->store(true);
         }
         notify_changed();
     } else {
@@ -1132,12 +1162,20 @@ void TrayApp::request_quit() {
     quitting = true;
     state = TrayRunState::Stopping;
     message = "Quitting...";
+    stop_requested = true;
+    if (worker_stop != nullptr) {
+        worker_stop->store(true);
+    }
     notify_changed();
-    stop_worker();
+    // Leave the loop once the worker has finished restoring audio. The wait is
+    // polled so the main loop stays responsive while the worker shuts down.
     g_timeout_add(
-        120,
+        50,
         [](gpointer data) -> gboolean {
             auto* app = static_cast<TrayApp*>(data);
+            if (app->worker_active.load()) {
+                return G_SOURCE_CONTINUE;
+            }
             if (app->loop != nullptr) {
                 g_main_loop_quit(app->loop);
             }
@@ -1359,8 +1397,10 @@ void handle_menu_method_call(GDBusConnection*, const gchar*, const gchar*, const
         if (property_names != nullptr) {
             g_variant_unref(property_names);
         }
-        g_dbus_method_invocation_return_value(
-            invocation, g_variant_new("(u@(ia{sv}av))", app->menu_revision, layout));
+        // `layout` is an owned reference; the tuple takes its own.
+        GVariant* reply = g_variant_new("(u@(ia{sv}av))", app->menu_revision, layout);
+        g_variant_unref(layout);
+        g_dbus_method_invocation_return_value(invocation, reply);
         return;
     }
 
@@ -1531,38 +1571,10 @@ bool use_unique_sni_name() {
     return status_notifier_watcher_is_ashell();
 }
 
-std::string lock_path_string() {
-    const auto path = runtime_dir() / "pipeduck" / "tray.lock";
-    std::filesystem::create_directories(path.parent_path());
-    return path.string();
-}
-
-int acquire_instance_lock() {
-    const std::string path = lock_path_string();
-    const int fd = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        throw std::runtime_error("could not open the tray lock file " + path);
-    }
-    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-        std::ifstream input(path);
-        std::string pid;
-        std::getline(input, pid);
-        close(fd);
-        throw std::runtime_error("pipeduck is already running" +
-                                 (pid.empty() ? std::string() : " as process " + pid));
-    }
-    ftruncate(fd, 0);
-    const std::string pid = std::to_string(getpid()) + "\n";
-    if (write(fd, pid.data(), pid.size()) < 0) {
-        // The lock itself is enough; the PID is informational.
-    }
-    return fd;
-}
-
 // The PID written by the lock holder is advisory: flock() is authoritative, so
 // stale contents after a crash are harmless.
 std::optional<pid_t> lock_file_pid() {
-    std::ifstream input(lock_path_string());
+    std::ifstream input(instance_lock_path());
     long long pid = 0;
     if (!(input >> pid) || pid <= 0 || pid > 0x7fffffffLL) {
         return std::nullopt;

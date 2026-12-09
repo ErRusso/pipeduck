@@ -540,6 +540,11 @@ trigger = "both"
         activate(service);
         CHECK(wait_for_title(service, "Ducking OFF"));
 
+        // Stopping is asynchronous: wait until the routing menus unlock again.
+        for (int attempt = 0; attempt < 100 && !item_info(service, 21).enabled; ++attempt) {
+            g_usleep(50 * 1000);
+        }
+
         // Selecting a profile applies it through the normal config path.
         click(service, 5000000); // sorted first: "focus"
         bool profile_applied = false;

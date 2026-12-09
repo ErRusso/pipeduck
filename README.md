@@ -62,6 +62,38 @@ The GTK4 package is optional; build with `-DPIPEDUCK_GUI=OFF` to omit the graphi
 
 ## Install
 
+### Arch Linux (pacman / AUR helpers)
+
+The repository ships PKGBUILDs under `packaging/arch/`. Build and install the latest release with
+`makepkg`:
+
+```bash
+git clone https://github.com/ErRusso/pipeduck.git
+cd pipeduck/packaging/arch/pipeduck      # or pipeduck-git for the development version
+makepkg -si
+```
+
+If the package is published on the AUR, `yay -S pipeduck` (or `paru -S pipeduck`) installs it, and
+`pipeduck-git` follows the main branch. Pacman then handles updates and removal.
+
+### Debian / Ubuntu (apt)
+
+Each release attaches a `.deb` (built on Ubuntu 24.04). Install it with `apt`, which pulls in the
+dependencies:
+
+```bash
+sudo apt install ./pipeduck_<version>_amd64.deb
+```
+
+To build the package yourself from a checkout:
+
+```bash
+sudo apt install build-essential debhelper dpkg-dev fakeroot
+sudo apt build-dep ./            # or install the build dependencies listed above
+dpkg-buildpackage -us -uc -b
+sudo apt install ../pipeduck_*.deb
+```
+
 ### From source
 
 ```bash

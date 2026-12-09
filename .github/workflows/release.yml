@@ -57,6 +57,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check packaging versions match the tag
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            grep -q "^pkgver=${version}$" packaging/arch/pipeduck/PKGBUILD \
+              || { echo "PKGBUILD pkgver does not match ${version}"; exit 1; }
+            head -1 debian/changelog | grep -q "(${version}-" \
+              || { echo "debian/changelog does not match ${version}"; exit 1; }
+            grep -q "VERSION ${version}$" CMakeLists.txt \
+              || { echo "CMakeLists.txt version does not match ${version}"; exit 1; }
+          fi
+
       - name: Create versioned source archive and checksum
         run: |
           set -euo pipefail
@@ -75,9 +88,37 @@ jobs:
           name: source-archive
           path: artifacts/
 
+  debian:
+    name: Debian package
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential debhelper dpkg-dev fakeroot cmake pkg-config \
+            libpipewire-0.3-dev libpulse-dev libjson-c-dev libglib2.0-dev \
+            libgtk-4-dev libncurses-dev
+
+      - name: Build the package
+        run: |
+          dpkg-buildpackage -us -uc -b
+          mkdir -p artifacts
+          cp ../pipeduck_*.deb artifacts/
+          (cd artifacts && sha256sum *.deb > "$(ls *.deb | head -1).sha256")
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-package
+          path: artifacts/
+
   publish:
     name: Publish GitHub release
-    needs: archive
+    needs: [archive, debian]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -86,14 +127,15 @@ jobs:
       - name: Download verified artifacts
         uses: actions/download-artifact@v4
         with:
-          name: source-archive
           path: artifacts
+          merge-multiple: true
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/*.tar.gz
+            artifacts/*.deb
             artifacts/*.sha256
           fail_on_unmatched_files: true
           generate_release_notes: true

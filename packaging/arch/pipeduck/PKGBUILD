@@ -1,0 +1,30 @@
+# Maintainer: ErRusso <https://github.com/ErRusso>
+pkgname=pipeduck
+pkgver=1.2.1
+pkgrel=1
+pkgdesc='Automatic audio ducking for PipeWire, controlled from the system tray'
+arch=('x86_64' 'aarch64')
+url='https://github.com/ErRusso/pipeduck'
+license=('MIT')
+depends=('pipewire' 'pipewire-pulse' 'libpulse' 'json-c' 'glib2' 'gtk4' 'ncurses')
+makedepends=('cmake' 'pkgconf')
+# pw-link ships with pipewire, pactl with libpulse; a StatusNotifierItem tray
+# host (KDE Plasma, or an AppIndicator extension on GNOME) is needed to see the icon.
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP') # replaced with the release's .sha256 when the release is published
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DPIPEDUCK_GUI=ON \
+    -DPIPEDUCK_BUILD_TESTS=OFF \
+    -DPIPEDUCK_DEV_ASSETS_PATH=OFF
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$pkgname-$pkgver/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}

@@ -6,7 +6,44 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-09
+
+### Added
+
+- Arch Linux packaging (`packaging/arch/pipeduck` and `pipeduck-git` PKGBUILDs) and Debian
+  packaging (`debian/`). The release workflow now builds and attaches a `.deb`, and CI builds both
+  package types on every change (#25).
+
+### Changed
+
+- `route` and `route-once` now take the same single-instance lock as the tray, so two PipeDuck
+  processes can no longer fight over the audio graph. Without `XDG_RUNTIME_DIR` the lock lives in a
+  private per-user directory instead of a shared `/tmp/pipeduck` (#51).
+- The tray stops asynchronously: toggling or quitting no longer blocks the tray's main loop while
+  streams are restored, and the menu layout is built once per menu revision instead of on every
+  D-Bus property request (#48).
+
 ### Fixed
+
+- `route-once` handles Ctrl+C/SIGTERM and restores audio instead of dying mid-session (#42).
+- Saving the config follows a symlinked `config.toml` (dotfile managers) and keeps file
+  permissions, instead of replacing the link with a regular file (#43).
+- Starting the tray only writes the config when a command-line setting was given, and an unset
+  `mic_vad_threshold` stays unset instead of being pinned to `vad_threshold` on every save (#44).
+- Voice detection no longer reads silence on control ticks that fall between capture buffers, which
+  could prevent ducking from ever triggering with a large PipeWire quantum (#45).
+- A failed PulseAudio list query no longer replaces the cached graph with a partial or empty
+  snapshot (#46).
+- A saved voice hint no longer lets unrelated streams of the same application match the call
+  source, and an exact identity match now wins over a fuzzy one (#47).
+- Monitor link verification runs off the control thread, so a slow `pw-link` cannot stall voice
+  detection or fades, and it takes two consecutive failures to rebuild the route (#49).
+- Capture streams no longer fall back to the default source when their target disappears, empty or
+  corrupted PipeWire chunks count as silence, and capture starts before the graph is rebuilt so a
+  capture failure cannot churn every application's audio (#50).
+- Volume changes rejected by the PulseAudio server are now detected and retried, and libpulse
+  contexts no longer try to autospawn a daemon (#52).
+- Release builds no longer embed the absolute source path (`PIPEDUCK_DEV_ASSETS_PATH`) (#53).
 
 - A call that moves from one device to another and back no longer leaves the tray with both the
   Ducking toggle and the Source menu disabled. The toggle stays actionable after an incomplete

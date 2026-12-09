@@ -136,3 +136,59 @@ jobs:
         run: |
           git ls-files 'src/*.cpp' 'include/*.hpp' 'tests/*.cpp' \
             | xargs clang-format --dry-run --Werror
+
+  debian-package:
+    name: Debian package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential debhelper dpkg-dev fakeroot lintian cmake pkg-config \
+            libpipewire-0.3-dev libpulse-dev libjson-c-dev libglib2.0-dev \
+            libgtk-4-dev libncurses-dev
+
+      - name: Build the package
+        run: dpkg-buildpackage -us -uc -b
+
+      - name: Inspect the package
+        run: |
+          dpkg-deb --info ../pipeduck_*.deb
+          dpkg-deb --contents ../pipeduck_*.deb
+          lintian ../pipeduck_*.deb || true
+
+      - name: Install and run the binary
+        run: |
+          sudo apt-get install -y --no-install-recommends ../pipeduck_*.deb
+          pipeduck --version
+          pipeduck config-path
+
+  arch-package:
+    name: Arch package
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git cmake pkgconf pipewire libpulse json-c glib2 gtk4 ncurses
+
+      - uses: actions/checkout@v5
+
+      - name: Build the package from the working tree
+        run: |
+          useradd -m builder
+          version=$(sed -n 's/^pkgver=//p' packaging/arch/pipeduck/PKGBUILD)
+          work=/home/builder/pkg
+          mkdir -p "$work"
+          tar --exclude=.git -czf "$work/pipeduck-$version.tar.gz" \
+            --transform "s,^\./,pipeduck-$version/," .
+          sed 's|^source=.*|source=("pipeduck-$pkgver.tar.gz")|' \
+            packaging/arch/pipeduck/PKGBUILD > "$work/PKGBUILD"
+          chown -R builder "$work"
+          cd "$work"
+          su builder -c 'makepkg -f --nodeps --skipchecksums'
+          pacman -Qip pipeduck-*.pkg.tar.zst
+          pacman -Qlp pipeduck-*.pkg.tar.zst | grep -E 'bin/pipeduck|pipeduck.1'
