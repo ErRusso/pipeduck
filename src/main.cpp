@@ -33,7 +33,7 @@ void handle_signal(int) {
 }
 
 void install_signal_handlers() {
-    struct sigaction action{};
+    struct sigaction action {};
     action.sa_handler = handle_signal;
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, nullptr);

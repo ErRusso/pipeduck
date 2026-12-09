@@ -1746,9 +1746,7 @@ void test_review_fixes() {
         std::filesystem::create_directories(root / "dotfiles");
         std::filesystem::create_directories(root / "config" / "pipeduck");
         const auto target = root / "dotfiles" / "config.toml";
-        {
-            std::ofstream(target) << "duck_percent = 10\n";
-        }
+        { std::ofstream(target) << "duck_percent = 10\n"; }
         std::filesystem::create_symlink(target, root / "config" / "pipeduck" / "config.toml");
         setenv("XDG_CONFIG_HOME", (root / "config").c_str(), 1);
 

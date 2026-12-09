@@ -354,7 +354,7 @@ std::filesystem::path runtime_dir() {
         throw std::runtime_error("cannot create " + directory.string() + ": " +
                                  std::strerror(errno));
     }
-    struct stat info{};
+    struct stat info {};
     if (lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != getuid() ||
         (info.st_mode & 077) != 0) {
         throw std::runtime_error(directory.string() +

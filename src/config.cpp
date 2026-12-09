@@ -386,7 +386,7 @@ void Config::save() const {
     const std::string temporary(template_buffer.data());
 
     // Keep the permissions of the file being replaced (mkstemp creates 0600).
-    struct stat existing{};
+    struct stat existing {};
     if (::stat(path.c_str(), &existing) == 0) {
         (void)fchmod(fd, existing.st_mode & 07777);
     }
