@@ -6,6 +6,8 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-09
+
 ### Fixed
 
 - In microphone or "both" mode, a call that starts after ducking is already running is no longer

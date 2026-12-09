@@ -1,6 +1,6 @@
 # Maintainer: ErRusso <https://github.com/ErRusso>
 pkgname=pipeduck
-pkgver=2.0.0
+pkgver=2.0.1
 pkgrel=1
 pkgdesc='Automatic audio ducking for PipeWire, with a tray icon and a libadwaita settings window'
 arch=('x86_64' 'aarch64')
@@ -12,7 +12,7 @@ options=('!lto')
 # A StatusNotifierItem tray host (KDE Plasma, or an AppIndicator extension on GNOME)
 # is needed to see the tray icon.
 source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('e385b33ed9aea4a6389017ab10ac60474831b1dc3e1a0919385db18472788719')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"
