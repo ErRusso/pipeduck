@@ -50,8 +50,24 @@ struct Snapshot {
 }
 
 struct Conn {
-    mainloop: Mainloop,
+    // Field order matters: fields drop in declaration order, and the context
+    // must be released before the mainloop it was created on.
     context: Context,
+    mainloop: Mainloop,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // Detach the callbacks and disconnect under the mainloop lock, then stop
+        // the mainloop thread, so the context is never freed while the loop can
+        // still dispatch into it. The fields then drop context first.
+        self.mainloop.lock();
+        self.context.set_state_callback(None);
+        self.context.set_subscribe_callback(None);
+        self.context.disconnect();
+        self.mainloop.unlock();
+        self.mainloop.stop();
+    }
 }
 
 // All access to `Conn` is serialized by `Shared::conn` and, for libpulse itself,
@@ -86,20 +102,22 @@ pub struct Pulse {
 fn connect() -> Result<Conn> {
     let mut proplist = Proplist::new().ok_or_else(|| anyhow!("could not allocate a proplist"))?;
     let _ = proplist.set_str(pulse::proplist::properties::APPLICATION_NAME, "pipeduck");
-    let mut mainloop = Mainloop::new().ok_or_else(|| anyhow!("could not create the libpulse mainloop"))?;
-    let mut context = Context::new_with_proplist(&mainloop, "pipeduck", &proplist)
+    let mainloop = Mainloop::new().ok_or_else(|| anyhow!("could not create the libpulse mainloop"))?;
+    let context = Context::new_with_proplist(&mainloop, "pipeduck", &proplist)
         .ok_or_else(|| anyhow!("could not create the libpulse context"))?;
-    mainloop.start().map_err(|e| anyhow!("could not start the libpulse mainloop: {e}"))?;
-    mainloop.lock();
+    // From here on every exit path tears down through `Conn::drop`.
+    let mut conn = Conn { context, mainloop };
+    conn.mainloop.start().map_err(|e| anyhow!("could not start the libpulse mainloop: {e}"))?;
+    conn.mainloop.lock();
     // Never autospawn a PulseAudio daemon: PipeWire's pulse server is expected.
-    let connected = context.connect(None, FlagSet::NOAUTOSPAWN, None);
-    mainloop.unlock();
+    let connected = conn.context.connect(None, FlagSet::NOAUTOSPAWN, None);
+    conn.mainloop.unlock();
     connected.map_err(|e| anyhow!("could not connect to the PulseAudio server: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        mainloop.lock();
-        let state = context.get_state();
-        mainloop.unlock();
+        conn.mainloop.lock();
+        let state = conn.context.get_state();
+        conn.mainloop.unlock();
         match state {
             State::Ready => break,
             State::Failed | State::Terminated => bail!("the PulseAudio server refused the connection"),
@@ -110,7 +128,7 @@ fn connect() -> Result<Conn> {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(Conn { mainloop, context })
+    Ok(conn)
 }
 
 fn props_from(list: &Proplist) -> Props {
@@ -431,13 +449,8 @@ impl Drop for Pulse {
         if let Some(h) = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = h.join();
         }
-        if let Some(mut conn) = self.shared.conn.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            conn.mainloop.lock();
-            conn.context.set_state_callback(None);
-            conn.context.set_subscribe_callback(None);
-            conn.context.disconnect();
-            conn.mainloop.unlock();
-            conn.mainloop.stop();
-        }
+        // `Conn::drop` disconnects and stops the mainloop before freeing it.
+        let conn = self.shared.conn.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(conn);
     }
 }
