@@ -6,6 +6,13 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- In microphone or "both" mode, a call that starts after ducking is already running is no longer
+  moved onto the ducked sink and turned down with everything else.
+- The PulseAudio connection now frees its context before its mainloop, on every reconnect and at
+  shutdown, instead of the other way round.
+
 ## [2.0.0] - 2026-12-09
 
 PipeDuck is rewritten in Rust. The config file format and the single-instance lock are unchanged,

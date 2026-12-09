@@ -743,7 +743,13 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             on_event(DuckEvent::Message(mic_note));
         }
 
-        let exclusions = Exclusions { voice: call_source.clone(), never_duck: config.never_duck.clone() };
+        // Exclude the configured voice source even when its stream is not
+        // there yet: a call that starts later must never be moved onto the
+        // virtual sink and ducked along with everything else.
+        let exclusions = Exclusions {
+            voice: call_source.clone().or_else(|| config.voice_source.clone()),
+            never_duck: config.never_duck.clone(),
+        };
 
         // Capture first: a capture failure must never move every application's
         // audio onto a new sink and back.
@@ -869,7 +875,8 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             }
 
             if now >= next_source {
-                if let Some(src) = &call_source {
+                // Watch for the call even when it was absent at session start.
+                if let Some(src) = call_source.as_ref().or(config.voice_source.as_ref()) {
                     if let Ok(inputs) = ctx.graph.sink_inputs() {
                         let found = resolve_call_target(&inputs, src);
                         match (&call, found.target) {
@@ -912,6 +919,13 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
                                 // A call may start after mic ducking is already running.
                                 end = End::SourceChanged;
                                 break;
+                            }
+                            (None, Some(_)) => {
+                                // Mic-only: keep excluding the call by its exact
+                                // identity, so it follows re-creation too.
+                                missing_since = None;
+                                call_source = Some(found.source.clone());
+                                exclusions.voice = Some(found.source);
                             }
                             _ => missing_since = None,
                         }
@@ -1450,6 +1464,45 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         let (_, result) = handle.join().unwrap();
         assert!(result.is_ok());
+    }
+
+    fn late_call_is_never_ducked(trigger: Trigger) {
+        let g = MockGraph::new();
+        g.add_stream(7, 1, &[("application.name", "Spotify")]);
+        let mut config = Config::default();
+        config.voice_source = Some(call_source());
+        config.settings.trigger = trigger;
+        let (stop, _s, handle) = run_in_thread(&g, config);
+        wait_until("routing", || g.sink_of(7) != Some(1));
+        // The call starts after ducking is already running.
+        g.add_stream(8, 1, &[("application.name", "Discord"), ("application.process.binary", "discord")]);
+        // Give the refresh and source checks several rounds to act on it.
+        let deadline = Instant::now() + SOURCE_CHECK.max(ROUTE_REFRESH) * 3;
+        while Instant::now() < deadline {
+            assert_eq!(g.sink_of(8), Some(1), "the late call stream stays on the real sink");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if trigger == Trigger::Both {
+            wait_until("call capture", || {
+                g.state.lock().unwrap().captures.iter().any(|c| c.target.lock().unwrap().sink_monitor)
+            });
+            assert_eq!(g.sink_of(8), Some(1), "the call stays on the real sink after the rebuild");
+        }
+        assert!(g.sink_of(7).is_some_and(|s| s != 1), "other apps are still routed");
+        stop.store(true, Ordering::SeqCst);
+        let (_, result) = handle.join().unwrap();
+        assert!(result.is_ok());
+        assert_eq!(g.sink_of(8), Some(1));
+    }
+
+    #[test]
+    fn late_call_is_not_ducked_in_mic_mode() {
+        late_call_is_never_ducked(Trigger::Mic);
+    }
+
+    #[test]
+    fn late_call_is_not_ducked_in_both_mode() {
+        late_call_is_never_ducked(Trigger::Both);
     }
 
     #[test]
