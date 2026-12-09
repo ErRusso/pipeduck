@@ -42,23 +42,12 @@ impl VadState {
         self.voice_active
     }
 
-    pub fn step(
-        &mut self,
-        energy: f64,
-        threshold: f64,
-        attack: Duration,
-        hold: Duration,
-        now: Instant,
-    ) -> bool {
+    pub fn step(&mut self, energy: f64, threshold: f64, attack: Duration, hold: Duration, now: Instant) -> bool {
         if is_disabled(threshold) {
             self.reset();
             return false;
         }
-        let limit = if self.voice_active {
-            release_threshold(threshold)
-        } else {
-            start_threshold(threshold)
-        };
+        let limit = if self.voice_active { release_threshold(threshold) } else { start_threshold(threshold) };
         if energy > limit {
             self.last_above = Some(now);
             if !self.voice_active {
@@ -76,11 +65,8 @@ impl VadState {
         } else {
             self.above_since = None;
             if self.voice_active {
-                let expired = hold.is_zero()
-                    || self
-                        .last_above
-                        .map(|t| now.saturating_duration_since(t) >= hold)
-                        .unwrap_or(true);
+                let expired =
+                    hold.is_zero() || self.last_above.map(|t| now.saturating_duration_since(t) >= hold).unwrap_or(true);
                 if expired {
                     self.voice_active = false;
                     self.last_above = None;

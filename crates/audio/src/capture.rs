@@ -57,7 +57,13 @@ struct Data {
     channels: u32,
 }
 
-fn run(target: CaptureTarget, meter: Arc<Meter>, dead: Arc<AtomicBool>, ready: mpsc::Sender<Result<(), String>>, rx: pw::channel::Receiver<()>) {
+fn run(
+    target: CaptureTarget,
+    meter: Arc<Meter>,
+    dead: Arc<AtomicBool>,
+    ready: mpsc::Sender<Result<(), String>>,
+    rx: pw::channel::Receiver<()>,
+) {
     let result = (|| -> Result<(), String> {
         let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
         let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
@@ -114,7 +120,8 @@ fn run(target: CaptureTarget, meter: Arc<Meter>, dead: Arc<AtomicBool>, ready: m
                 }
                 let mut sum = 0.0f64;
                 for i in 0..n {
-                    let s = f32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]) as f64;
+                    let s =
+                        f32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]) as f64;
                     sum += s * s;
                 }
                 let rms = (sum / n as f64).sqrt();
@@ -131,16 +138,21 @@ fn run(target: CaptureTarget, meter: Arc<Meter>, dead: Arc<AtomicBool>, ready: m
             id: spa::param::ParamType::EnumFormat.as_raw(),
             properties: info.into(),
         };
-        let bytes: Vec<u8> = spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &spa::pod::Value::Object(obj))
-            .map_err(|e| format!("{e:?}"))?
-            .0
-            .into_inner();
+        let bytes: Vec<u8> = spa::pod::serialize::PodSerializer::serialize(
+            std::io::Cursor::new(Vec::new()),
+            &spa::pod::Value::Object(obj),
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .0
+        .into_inner();
         let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or("bad format pod")?];
         stream
             .connect(
                 spa::utils::Direction::Input,
                 None,
-                pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS | pw::stream::StreamFlags::RT_PROCESS,
+                pw::stream::StreamFlags::AUTOCONNECT
+                    | pw::stream::StreamFlags::MAP_BUFFERS
+                    | pw::stream::StreamFlags::RT_PROCESS,
                 &mut params,
             )
             .map_err(|e| format!("could not connect the capture stream: {e}"))?;

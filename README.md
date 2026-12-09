@@ -10,172 +10,118 @@ PipeDuck lowers music, games, videos and other playback while somebody is speaki
 voice-call stream. It can also duck when *you* speak into your microphone, and it always fades back
 smoothly to the correct volume instead of jumping.
 
-It is a C++20 reimplementation of [pw-duck](https://github.com/geri1701/pw-duck) with a system-tray
-UI, terminal and GTK4 tuners, smooth volume ramps and microphone-triggered ducking.
+Version 2 is a Rust rewrite of the original C++ app (itself a reimplementation of
+[pw-duck](https://github.com/geri1701/pw-duck)) with a libadwaita settings window, a live voice
+meter and a number of new features.
 
 [![CI](https://github.com/ErRusso/pipeduck/actions/workflows/ci.yml/badge.svg)](https://github.com/ErRusso/pipeduck/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ## Features
 
-- **Call ducking** — detects speech in a selected voice-call playback stream.
-- **Microphone ducking** — detects when you speak into a selected microphone.
-- **Call or microphone** — trigger on either source, with per-source VAD.
-- **Smooth fades** — configurable fade-down and fade-back times; the return to 100% volume is a
-  real smoothstep ramp instead of an abrupt jump.
-- **Tray control** — StatusNotifierItem/SNI tray icon with live status, source/mic selection,
-  trigger selection, tuning and an on/off switch. Left-click toggles ducking; right-click opens
-  the full configuration menu. Playback streams are grouped by application and microphones by
-  device, and the menus refresh automatically as streams appear or disappear.
-- **Live tuners** — terminal (`pipeduck tune`) and GTK4 (`pipeduck tune-gui`), with separate
-  sensitivity for call audio and the microphone.
-- **Config hot reload** — changes from either tuner apply to a running tray immediately.
-- **Event-driven** — one libpulse subscription keeps the stream list current without polling
-  `pactl`; fades run on the control tick, so new speech interrupts a return fade immediately.
-- **Safe routing** — temporary virtual sink, automatic stream restore, and a safety fallback that
-  leaves the sink alive rather than terminating application audio. Ducking follows default-output
-  changes and never overwrites the user's default sink when it stops.
-- **Single instance** — a second launch (for example from the desktop icon) activates the running
-  tray instead of starting another copy.
-- **CLI** — status, stream discovery, source/mic selection and diagnostic routing.
+- **Call, microphone or both** — detects speech in a selected voice-call stream, in your
+  microphone, or either, with separate sensitivity per source.
+- **Smooth fades** — configurable fade-down and fade-back times (smoothstep ramps in both
+  directions).
+- **Settings window** (libadwaita) — live call and microphone level meters, sliders for every
+  tuning value that apply immediately, source pickers that show friendly app names ("Discord", not
+  "WEBRTC VoiceEngine"), profiles and a log of recent ducks and problems.
+- **Never-duck list** — apps (a music player you always want to hear) that are never moved to the
+  virtual sink.
+- **Follows re-created streams** — apps such as Discord re-create their audio stream constantly;
+  PipeDuck follows the new stream without rebuilding the routing, so there are no glitches.
+- **Tray icon** — StatusNotifierItem tray with an on/off toggle (left click), trigger and profile
+  menus, and "Open settings".
+- **Notifications and autostart** — a desktop notification if audio could not be restored, and a
+  "Start at login" switch.
+- **Safe by design** — streams are restored by verified identity; your default output is never
+  overwritten; if a stream cannot be moved back, the virtual sink is left alive instead of cutting
+  its audio; recovery uses bounded backoff.
 
 ## Requirements
 
-- PipeWire with a session manager (WirePlumber recommended)
-- PulseAudio compatibility (`pactl` must work; provided by `pipewire-pulse`)
-- `pw-link` from PipeWire
-- A StatusNotifierItem/SNI tray host
-- GTK4 only for the graphical tuner
+- PipeWire with `pipewire-pulse` (the PulseAudio compatibility server) and WirePlumber.
+- GTK 4.10+ and libadwaita 1.4+.
+- A StatusNotifierItem tray host to see the tray icon: KDE Plasma has one, GNOME needs an
+  AppIndicator extension. The settings window works without a tray.
 
-KDE Plasma supports SNI natively. GNOME needs an AppIndicator/KStatusNotifierItem extension.
-`ashell`, Waybar, XFCE, Cinnamon and most other bars work as well.
-
-### Build dependencies
-
-| Distribution | Packages |
-| --- | --- |
-| Arch Linux | `base-devel cmake pkgconf pipewire libpulse json-c glib2 gtk4 ncurses` |
-| Debian/Ubuntu | `build-essential cmake pkg-config libpipewire-0.3-dev libpulse-dev libjson-c-dev libglib2.0-dev libgtk-4-dev libncurses-dev` |
-| Fedora | `gcc-c++ cmake pkgconf pipewire-devel pulseaudio-libs-devel json-c-devel glib2-devel gtk4-devel ncurses-devel` |
-
-The GTK4 package is optional; build with `-DPIPEDUCK_GUI=OFF` to omit the graphical tuner.
+Build dependencies: a Rust toolchain (1.80 or newer), `clang`, `pkg-config` and the development
+files for PipeWire, libpulse, GTK 4 and libadwaita.
 
 ## Install
 
-### Arch Linux (pacman / AUR helpers)
-
-The repository ships PKGBUILDs under `packaging/arch/`. Build and install the latest release with
-`makepkg`:
+### Arch Linux
 
 ```bash
-git clone https://github.com/ErRusso/pipeduck.git
-cd pipeduck/packaging/arch/pipeduck      # or pipeduck-git for the development version
-makepkg -si
+yay -S pipeduck          # once published to the AUR
+# or build the PKGBUILD in this repository:
+cd packaging/arch/pipeduck && makepkg -si
 ```
 
-If the package is published on the AUR, `yay -S pipeduck` (or `paru -S pipeduck`) installs it, and
-`pipeduck-git` follows the main branch. Pacman then handles updates and removal.
+`packaging/arch/pipeduck-git` builds the latest commit.
 
-### Debian / Ubuntu (apt)
+### Debian / Ubuntu
 
-Each release attaches a `.deb` (built on Ubuntu 24.04). Install it with `apt`, which pulls in the
-dependencies:
-
-```bash
-sudo apt install ./pipeduck_<version>_amd64.deb
-```
-
-To build the package yourself from a checkout:
-
-```bash
-sudo apt install build-essential debhelper dpkg-dev fakeroot
-sudo apt build-dep ./            # or install the build dependencies listed above
-dpkg-buildpackage -us -uc -b
-sudo apt install ../pipeduck_*.deb
-```
+Download the `.deb` from the [releases page](https://github.com/ErRusso/pipeduck/releases) and
+install it with `sudo apt install ./pipeduck_*.deb`. Ubuntu 24.04 or newer is recommended
+(libadwaita 1.4+).
 
 ### From source
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j"$(nproc)"
-sudo cmake --install build
-```
-
-The install places `pipeduck`, a desktop entry, hicolor icons and a man page under the usual
-prefixes. To install into your home directory:
-
-```bash
-cmake --install build --prefix "$HOME/.local"
+make
+sudo make PREFIX=/usr install
 ```
 
 ## Quick start
 
-1. Join a voice call so its playback stream exists.
-2. Start the tray:
+```bash
+pipeduck                  # start the tray; left-click toggles ducking
+pipeduck settings         # start and open the settings window right away
+```
 
-   ```bash
-   pipeduck
-   ```
-
-3. Right-click the tray icon, then choose **Source: choose** → the stream that contains call
-   audio.
-4. Choose a trigger under **Trigger**:
-   - **Call audio** — duck when remote participants speak.
-   - **My microphone** — duck when you speak.
-   - **Call audio or microphone** — either one.
-5. Choose **Microphone: choose** if you use microphone-triggered ducking.
-6. Enable **Ducking**.
-7. Open **Tuner: open** if you want to adjust sensitivity, volume, hold time or fades.
-
-On first use, the defaults are: duck to 25%, hold 700 ms, fade down in 80 ms and fade back in
-320 ms.
+Pick the call stream (for example Discord) under *Sources* in the settings window, choose a
+trigger, and turn ducking on from the tray or the window.
 
 ## Commands
 
 ```text
 pipeduck                 # start the tray (default)
 pipeduck tray            # start the tray explicitly
-pipeduck status          # default sink, streams, trigger and current tuning
+pipeduck settings        # start the tray and open the settings window (aliases: tune, tune-gui)
+pipeduck status          # show the configuration
 pipeduck sources         # list playback streams selectable as call audio
 pipeduck select-source 5 # save a playback stream by sink-input index
 pipeduck mic-sources     # list microphones
-pipeduck select-mic 64   # save a microphone by index or name
+pipeduck select-mic NAME # save a microphone by name ("default" for the system default)
 pipeduck profiles        # list saved ducking profiles
 pipeduck profile-save meeting   # snapshot the current settings as "meeting"
 pipeduck profile-select meeting # apply a saved profile
 pipeduck profile-delete meeting # delete a profile
-pipeduck tune            # terminal tuner
-pipeduck tune-gui        # GTK4 tuner, if built with GUI support
-pipeduck route           # route and duck until Ctrl+C (changes the live graph)
-pipeduck route-once --seconds 5
+pipeduck route           # route and duck in the foreground until Ctrl+C
 pipeduck config-path     # print the config path
 pipeduck init-config     # create a default config
 ```
 
-`route` and `route-once` intentionally require `--yes-really-route` because they modify the live
-PipeWire graph:
+`route` intentionally requires `--yes-really-route` because it modifies the live PipeWire graph
+(`--seconds N` stops it after N seconds):
 
 ```bash
 pipeduck route --trigger both --yes-really-route
 ```
 
-If `sources` shows a stream as `#546`, pass only the number:
-
-```bash
-pipeduck select-source 546
-```
-
 ### Common options
 
 ```text
---duck-percent N     volume for other audio while speech is active (0-100)
---vad-threshold F    base RMS threshold for call audio; speech starts above roughly 2x this value
+--duck-percent N       volume for other audio while speech is active (0-100)
+--vad-threshold F      base RMS threshold for call audio; speech starts above roughly 2x this value
 --mic-vad-threshold F  base RMS threshold for the microphone (defaults to --vad-threshold)
---hold-ms N          stay ducked for N ms after speech stops
---fade-ms N          smooth return time in ms (overrides release_fade_ms)
---trigger MODE       call, mic or both
+--hold-ms N            stay ducked for N ms after speech stops
+--fade-ms N            fade time in ms, both directions
+--trigger MODE         call, mic or both
 ```
+
+Options given on the command line are saved to the config.
 
 ## Configuration
 
@@ -303,8 +249,8 @@ the original stream.
 
 If a stream cannot be moved away safely, the virtual sink is deliberately left alive so that active
 application audio is not terminated. Cleanup then reports the failed and skipped stream indices:
-`route-once` exits nonzero instead of printing `Restored.`, and the tray switches to
-`NeedsAttention` instead of `Off`. The abandoned sink belongs to the running PipeDuck process; when
+`route` exits nonzero, and the tray and settings window show "Needs attention" and send a
+notification instead of reporting "Off". The abandoned sink belongs to the running PipeDuck process; when
 that process exits, PipeWire removes the node and normally moves any remaining streams to the
 current default output.
 
@@ -326,8 +272,9 @@ lost, the tray reports a degraded state and the last rejected volume is retried 
 - **Return fade** — how gently audio returns to full volume.
 - **Trigger** — call, microphone, or either.
 
-Both tuners write to `config.toml` on every change, and a running tray picks the changes up within
-a few hundred milliseconds.
+The settings window writes to `config.toml` on every change, and a running instance picks the
+changes up within a few hundred milliseconds. Edit the file by hand if you prefer: comments are
+preserved when PipeDuck saves.
 
 ## Microphone mode
 
@@ -388,7 +335,7 @@ again; the running tray reloads it within a few hundred milliseconds.
 ### A stream stayed on the virtual sink
 
 If cleanup could not move every stream back, PipeDuck intentionally leaves the `pipeduck-*` sink
-alive. This is safer than destroying the sink and terminating application audio. `route-once` exits
+alive. This is safer than destroying the sink and terminating application audio. `route` exits
 with status 1, and the tray shows `NeedsAttention` instead of `Off`; the message lists the stream
 indices that could not be restored. Do not delete the sink while audio is playing. Move the stream
 manually, then restart PipeDuck:
@@ -416,9 +363,8 @@ pw-link -l | head
 systemctl --user status pipewire wireplumber
 ```
 
-A missing `pactl` or `pw-link` is reported as a routing failure. Install the matching PipeWire
-utilities; PipeDuck does not bundle them. The optional `PIPEDUCK_ICON_THEME_PATH` variable only
-affects icon lookup, not the audio graph.
+PipeDuck talks to PipeWire directly and to the PulseAudio compatibility server (`pipewire-pulse`)
+through libpulse; it does not need `pactl` or `pw-link`, but they are handy for diagnosing.
 
 ### Running routing tests without touching the desktop
 
@@ -429,16 +375,16 @@ dedicated null sink as described in [CONTRIBUTING.md](CONTRIBUTING.md). Never po
 ## Development
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j"$(nproc)"
-ctest --test-dir build --output-on-failure
+cargo build
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Format the sources with:
-
-```bash
-clang-format -i $(git ls-files 'src/*.cpp' 'include/*.hpp' 'tests/*.cpp')
-```
+The workspace has three crates: `pipeduck-core` (config, matching, voice detection, routing and
+the ducking engine behind a `Graph` trait, tested against an in-memory mock graph),
+`pipeduck-audio` (PipeWire and libpulse backend) and `pipeduck` (CLI, tray and window). The unit
+suite needs no audio server or display.
 
 Regenerate the application, symbolic and tray icons after editing the master logo:
 
@@ -447,19 +393,12 @@ python3 -m pip install pillow
 scripts/generate-icons.py
 ```
 
-The unit tests cover TOML parsing and validation, identity matching, VAD hysteresis, port pairing,
-link-list reconciliation, routed-stream identity/pruning/restoration, cleanup diagnostics, Pulse
-JSON parsing, tray state transitions and the volume-ramp curve. The tray integration test runs on a
-private session bus. A safe recipe for routing tests against an isolated local PipeWire session is
-described in [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ## Differences from pw-duck
 
-- Written in C++20 with CMake instead of Rust/Cargo.
 - Microphone-triggered ducking with a `call`/`mic`/`both` trigger mode.
 - Smoothstep fades in both directions; the return volume is no longer a hard switch.
-- Volume ramps use libpulse's asynchronous API rather than spawning `pactl` for every step.
-- Native GDBus StatusNotifierItem/DBusMenu implementation.
+- Volume changes use libpulse directly rather than spawning `pactl` for every step.
+- A tray, a settings window with live meters, a never-duck list and profiles.
 - Same virtual-sink routing model, safe teardown behavior and TOML configuration style.
 
 ## Credits

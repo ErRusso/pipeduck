@@ -42,9 +42,22 @@ pub fn looks_like_voice_text<'a>(parts: impl IntoIterator<Item = &'a Option<Stri
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    ["voice", "webrtc", "discord", "communication", "playstream", "zoom", "teams", "telegram", "signal", "mumble", "teamspeak", "skype"]
-        .iter()
-        .any(|needle| text.contains(needle))
+    [
+        "voice",
+        "webrtc",
+        "discord",
+        "communication",
+        "playstream",
+        "zoom",
+        "teams",
+        "telegram",
+        "signal",
+        "mumble",
+        "teamspeak",
+        "skype",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 impl AudioIdentity {
@@ -64,13 +77,7 @@ impl AudioIdentity {
     }
 
     fn parts(&self) -> [&Option<String>; 5] {
-        [
-            &self.application_name,
-            &self.application_process_binary,
-            &self.media_name,
-            &self.media_role,
-            &self.node_name,
-        ]
+        [&self.application_name, &self.application_process_binary, &self.media_name, &self.media_role, &self.node_name]
     }
 
     pub fn looks_like_voice_source(&self) -> bool {
@@ -139,7 +146,9 @@ impl AudioIdentity {
 }
 
 pub fn source_label(identity: &AudioIdentity) -> String {
-    let v = |o: &Option<String>, fallback: &str| o.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.to_string());
+    let v = |o: &Option<String>, fallback: &str| {
+        o.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.to_string())
+    };
     format!(
         "{} / {} / {}",
         v(&identity.application_name, "unknown-app"),
@@ -149,7 +158,19 @@ pub fn source_label(identity: &AudioIdentity) -> String {
 }
 
 /// Application names that describe a library, not the app the user knows.
-const GENERIC_APP_NAMES: &[&str] = &["webrtc voiceengine", "chromium", "chromium input", "chrome", "libcanberra", "alsa plug-in", "pipewire alsa", "pulseaudio", "audio stream", "playback", "unknown-app"];
+const GENERIC_APP_NAMES: &[&str] = &[
+    "webrtc voiceengine",
+    "chromium",
+    "chromium input",
+    "chrome",
+    "libcanberra",
+    "alsa plug-in",
+    "pipewire alsa",
+    "pulseaudio",
+    "audio stream",
+    "playback",
+    "unknown-app",
+];
 
 fn title_case(s: &str) -> String {
     let mut c = s.chars();
@@ -170,10 +191,16 @@ pub fn display_name(identity: &AudioIdentity) -> String {
         (_, Some(b)) => {
             let base = b.rsplit('/').next().unwrap_or(&b).trim_end_matches(".exe").to_string();
             // Binaries are often lower-case ("discord"): present them as names.
-            if base.chars().any(|c| c.is_uppercase()) { base } else { title_case(&base) }
+            if base.chars().any(|c| c.is_uppercase()) {
+                base
+            } else {
+                title_case(&base)
+            }
         }
         (Some(a), None) => a,
-        (None, None) => clean(&identity.node_name).or_else(|| clean(&identity.media_name)).unwrap_or_else(|| "Unknown app".into()),
+        (None, None) => {
+            clean(&identity.node_name).or_else(|| clean(&identity.media_name)).unwrap_or_else(|| "Unknown app".into())
+        }
     }
 }
 
@@ -259,7 +286,11 @@ mod tests {
 
     #[test]
     fn display_name_prefers_the_app_people_know() {
-        let id = |app: &str, bin: &str| AudioIdentity { application_name: Some(app.into()), application_process_binary: Some(bin.into()), ..Default::default() };
+        let id = |app: &str, bin: &str| AudioIdentity {
+            application_name: Some(app.into()),
+            application_process_binary: Some(bin.into()),
+            ..Default::default()
+        };
         assert_eq!(display_name(&id("WEBRTC VoiceEngine", "Discord")), "Discord");
         assert_eq!(display_name(&id("WEBRTC VoiceEngine", "discord")), "Discord");
         assert_eq!(display_name(&id("Spotify", "unknown-bin")), "Spotify");

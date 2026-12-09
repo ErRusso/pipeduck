@@ -9,15 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
-    name: Build (${{ matrix.compiler }}, GUI ${{ matrix.gui }})
+  rust:
+    name: Rust (fmt, clippy, tests)
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [gcc, clang]
-        gui: [ON, OFF]
     steps:
       - uses: actions/checkout@v5
 
@@ -25,77 +23,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake pkg-config dbus libpipewire-0.3-dev libpulse-dev libjson-c-dev \
-            libglib2.0-dev libgtk-4-dev libncurses-dev
+            pkg-config clang libclang-dev libpipewire-0.3-dev libpulse-dev \
+            libgtk-4-dev libadwaita-1-dev
 
-      - name: Configure
-        env:
-          CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
-          CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
-        run: >
-          cmake -S . -B build
-          -DCMAKE_BUILD_TYPE=Release
-          -DPIPEDUCK_GUI=${{ matrix.gui }}
-          -DPIPEDUCK_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-
-  sanitizers:
-    name: Sanitizers (${{ matrix.sanitizer }})
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - sanitizer: address-undefined
-            build_dir: build-asan
-            cxx_flags: -fsanitize=address,undefined -fno-omit-frame-pointer -g
-            test_regex: ^pipeduck_tests$
-          - sanitizer: thread
-            build_dir: build-tsan
-            cxx_flags: -fsanitize=thread -fno-omit-frame-pointer -g
-            test_regex: ^pipeduck_tests$
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install dependencies
+      - name: Install the Rust toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake pkg-config libpipewire-0.3-dev libpulse-dev libjson-c-dev \
-            libglib2.0-dev libncurses-dev
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
 
-      - name: Configure
-        run: >
-          cmake -S . -B "${{ matrix.build_dir }}"
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DPIPEDUCK_GUI=OFF
-          -DPIPEDUCK_BUILD_TESTS=ON
-          -DCMAKE_CXX_FLAGS="${{ matrix.cxx_flags }}"
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Build
-        run: cmake --build "${{ matrix.build_dir }}" --parallel
+      - name: Formatting
+        run: cargo fmt --all -- --check
 
-      - name: Test
-        env:
-          ASAN_OPTIONS: detect_leaks=1
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-          TSAN_OPTIONS: halt_on_error=1
-        run: >
-          ctest --test-dir "${{ matrix.build_dir }}" --output-on-failure
-          -R "${{ matrix.test_regex }}"
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
 
   install:
-    name: Install smoke (GUI ${{ matrix.gui }})
+    name: Install smoke
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        gui: [ON, OFF]
     steps:
       - uses: actions/checkout@v5
 
@@ -103,39 +52,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake pkg-config libpipewire-0.3-dev libpulse-dev libjson-c-dev \
-            libglib2.0-dev libgtk-4-dev libncurses-dev
+            pkg-config clang libclang-dev libpipewire-0.3-dev libpulse-dev \
+            libgtk-4-dev libadwaita-1-dev
 
-      - name: Configure
-        run: >
-          cmake -S . -B build-install
-          -DCMAKE_BUILD_TYPE=Release
-          -DPIPEDUCK_GUI=${{ matrix.gui }}
-          -DPIPEDUCK_BUILD_TESTS=OFF
-          -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/prefix-${{ matrix.gui }}"
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build and install
-        run: |
-          cmake --build build-install --parallel
-          cmake --install build-install
+        run: make PREFIX="$RUNNER_TEMP/prefix" install
 
       - name: Check installed layout
-        run: tests/install_smoke.sh "$RUNNER_TEMP/prefix-${{ matrix.gui }}"
-
-  format:
-    name: Formatting
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Install clang-format
-        run: pip install clang-format==18.1.8
-      - name: Check formatting
-        run: |
-          git ls-files 'src/*.cpp' 'include/*.hpp' 'tests/*.cpp' \
-            | xargs clang-format --dry-run --Werror
+        run: tests/install_smoke.sh "$RUNNER_TEMP/prefix"
 
   debian-package:
     name: Debian package
@@ -147,9 +78,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential debhelper dpkg-dev fakeroot lintian cmake pkg-config \
-            libpipewire-0.3-dev libpulse-dev libjson-c-dev libglib2.0-dev \
-            libgtk-4-dev libncurses-dev
+            build-essential debhelper dpkg-dev fakeroot lintian make pkg-config \
+            clang libclang-dev libpipewire-0.3-dev libpulse-dev libgtk-4-dev \
+            libadwaita-1-dev
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       - name: Build the package
         run: dpkg-buildpackage -us -uc -b
@@ -173,7 +109,7 @@ jobs:
     steps:
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm --needed git cmake pkgconf pipewire libpulse json-c glib2 gtk4 ncurses
+          pacman -Syu --noconfirm --needed git cargo clang pkgconf pipewire libpulse gtk4 libadwaita
 
       - uses: actions/checkout@v5
 
@@ -183,7 +119,7 @@ jobs:
           version=$(sed -n 's/^pkgver=//p' packaging/arch/pipeduck/PKGBUILD)
           work=/home/builder/pkg
           mkdir -p "$work"
-          tar --exclude=.git -czf "$work/pipeduck-$version.tar.gz" \
+          tar --exclude=.git --exclude=./target -czf "$work/pipeduck-$version.tar.gz" \
             --transform "s,^\./,pipeduck-$version/," .
           sed 's|^source=.*|source=("pipeduck-$pkgver.tar.gz")|' \
             packaging/arch/pipeduck/PKGBUILD > "$work/PKGBUILD"

@@ -10,12 +10,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const SIZES: [(i32, &[u8], &[u8]); 6] = [
-    (16, include_bytes!("../../../assets/icons/pixmap/pipeduck-16.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-16.argb")),
-    (22, include_bytes!("../../../assets/icons/pixmap/pipeduck-22.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-22.argb")),
-    (24, include_bytes!("../../../assets/icons/pixmap/pipeduck-24.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-24.argb")),
-    (32, include_bytes!("../../../assets/icons/pixmap/pipeduck-32.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-32.argb")),
-    (48, include_bytes!("../../../assets/icons/pixmap/pipeduck-48.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-48.argb")),
-    (64, include_bytes!("../../../assets/icons/pixmap/pipeduck-64.argb"), include_bytes!("../../../assets/icons/pixmap/pipeduck-on-64.argb")),
+    (
+        16,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-16.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-16.argb"),
+    ),
+    (
+        22,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-22.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-22.argb"),
+    ),
+    (
+        24,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-24.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-24.argb"),
+    ),
+    (
+        32,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-32.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-32.argb"),
+    ),
+    (
+        48,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-48.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-48.argb"),
+    ),
+    (
+        64,
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-64.argb"),
+        include_bytes!("../../../assets/icons/pixmap/pipeduck-on-64.argb"),
+    ),
 ];
 
 pub struct DuckTray {
@@ -60,7 +84,12 @@ impl ksni::Tray for DuckTray {
         let config = Config::load().unwrap_or_default();
         let toggle_label = if self.ctl.is_running() { "Turn ducking off" } else { "Turn ducking on" };
         let mut items: Vec<MenuItem<Self>> = vec![
-            StandardItem { label: format!("{} — {}", snap.state.label(), snap.message), enabled: false, ..Default::default() }.into(),
+            StandardItem {
+                label: format!("{} — {}", snap.state.label(), snap.message),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: "Open settings…".into(),
@@ -94,7 +123,6 @@ impl ksni::Tray for DuckTray {
                         RadioItem { label: "Microphone".into(), ..Default::default() },
                         RadioItem { label: "Call or microphone".into(), ..Default::default() },
                     ],
-                    ..Default::default()
                 }
                 .into()],
                 ..Default::default()
@@ -103,7 +131,8 @@ impl ksni::Tray for DuckTray {
         );
         if !config.profiles.is_empty() {
             let names: Vec<String> = config.profiles.keys().cloned().collect();
-            let selected = config.active_profile.as_ref().and_then(|a| names.iter().position(|n| n == a)).unwrap_or(usize::MAX);
+            let selected =
+                config.active_profile.as_ref().and_then(|a| names.iter().position(|n| n == a)).unwrap_or(usize::MAX);
             let pick = names.clone();
             items.push(
                 SubMenu {
@@ -145,20 +174,18 @@ pub fn start(ctl: Arc<Controller>, quit: Arc<AtomicBool>) -> anyhow::Result<ksni
         .spawn()
         .map_err(|e| anyhow::anyhow!("could not show the tray icon: {e}"))?;
     let h2 = handle.clone();
-    std::thread::Builder::new()
-        .name("pipeduck-tray-sync".into())
-        .spawn(move || {
-            let mut last = u64::MAX;
-            while !quit.load(Ordering::SeqCst) {
-                let rev = ctl.live.snapshot().revision;
-                if rev != last {
-                    last = rev;
-                    if h2.update(|_| {}).is_none() {
-                        break;
-                    }
+    std::thread::Builder::new().name("pipeduck-tray-sync".into()).spawn(move || {
+        let mut last = u64::MAX;
+        while !quit.load(Ordering::SeqCst) {
+            let rev = ctl.live.snapshot().revision;
+            if rev != last {
+                last = rev;
+                if h2.update(|_| {}).is_none() {
+                    break;
                 }
-                std::thread::sleep(Duration::from_millis(150));
             }
-        })?;
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    })?;
     Ok(handle)
 }

@@ -57,16 +57,29 @@ impl RunState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DuckEvent {
     Waiting(String),
-    Started { label: String, call_threshold: f64, mic_threshold: f64, hold_ms: i32 },
-    VoiceActive { level: f64, duck_percent: i32 },
-    VoiceInactive { level: f64 },
+    Started {
+        label: String,
+        call_threshold: f64,
+        mic_threshold: f64,
+        hold_ms: i32,
+    },
+    VoiceActive {
+        level: f64,
+        duck_percent: i32,
+    },
+    VoiceInactive {
+        level: f64,
+    },
     RoutingFailed(String),
     Recovering(String),
     Degraded(String),
     RestoreFailed(String),
     Message(String),
     /// Current capture levels (about 20 per second while a session runs).
-    Levels { call: f64, mic: f64 },
+    Levels {
+        call: f64,
+        mic: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

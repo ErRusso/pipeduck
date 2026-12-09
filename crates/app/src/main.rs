@@ -1,12 +1,12 @@
+mod autostart;
 mod controller;
 mod tray;
 mod ui;
-mod autostart;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use pipeduck_audio::Backend;
-use pipeduck_core::config::{validate_profile_name, Config};
+use pipeduck_core::config::{validate_profile_name, Config, Trigger};
 use pipeduck_core::engine::{run_until_stopped, RoutingOptions, RunContext, SettingsStore};
 use pipeduck_core::graph::Graph;
 use pipeduck_core::identity::{configured_source_from_identity, display_name, AudioIdentity};
@@ -22,12 +22,78 @@ struct Cli {
     command: Option<Cmd>,
 }
 
+/// Settings that can be given on the command line; they are saved to the config.
+#[derive(clap::Args, Default, Clone)]
+struct Tuning {
+    /// Volume of other audio while ducked, 0-100
+    #[arg(long)]
+    duck_percent: Option<i32>,
+    /// Call voice threshold (0.0025-0.2)
+    #[arg(long)]
+    vad_threshold: Option<f64>,
+    /// Microphone voice threshold (0.0025-0.2)
+    #[arg(long)]
+    mic_vad_threshold: Option<f64>,
+    /// Keep ducking this long after speech stops
+    #[arg(long)]
+    hold_ms: Option<i32>,
+    /// Fade time for both directions, in milliseconds
+    #[arg(long)]
+    fade_ms: Option<i32>,
+    /// What triggers ducking: call, mic or both
+    #[arg(long)]
+    trigger: Option<Trigger>,
+}
+
+impl Tuning {
+    fn is_empty(&self) -> bool {
+        self.duck_percent.is_none()
+            && self.vad_threshold.is_none()
+            && self.mic_vad_threshold.is_none()
+            && self.hold_ms.is_none()
+            && self.fade_ms.is_none()
+            && self.trigger.is_none()
+    }
+
+    /// Writes the config only when something was given.
+    fn apply(&self) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        Config::update(|c| {
+            let s = &mut c.settings;
+            if let Some(v) = self.duck_percent {
+                s.duck_percent = v;
+            }
+            if let Some(v) = self.vad_threshold {
+                s.vad_threshold = v;
+            }
+            if let Some(v) = self.mic_vad_threshold {
+                s.mic_follows_call = false;
+                s.mic_vad_threshold = v;
+            }
+            if let Some(v) = self.hold_ms {
+                s.hold_ms = v;
+            }
+            if let Some(v) = self.fade_ms {
+                s.attack_fade_ms = v;
+                s.release_fade_ms = v;
+            }
+            if let Some(v) = self.trigger {
+                s.trigger = v;
+            }
+            s.clone_from(&s.normalized());
+        })
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Show the tray icon and run ducking (default)
-    Tray,
+    Tray(#[command(flatten)] Tuning),
     /// Like `tray`, and open the settings window right away
-    Settings,
+    #[command(alias = "tune-gui", alias = "tune")]
+    Settings(#[command(flatten)] Tuning),
     /// Show the configuration and what is currently detected
     Status,
     /// List playback streams that can be chosen as the voice call
@@ -54,6 +120,11 @@ enum Cmd {
     Route {
         #[arg(long)]
         yes_really_route: bool,
+        /// Stop after this many seconds
+        #[arg(long)]
+        seconds: Option<u64>,
+        #[command(flatten)]
+        tuning: Tuning,
     },
 }
 
@@ -71,10 +142,11 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let cli_cmd = cli.command.unwrap_or(Cmd::Tray);
+    let cli_cmd = cli.command.unwrap_or(Cmd::Tray(Tuning::default()));
     match cli_cmd {
-        Cmd::Tray | Cmd::Settings => {
-            let open = matches!(cli_cmd, Cmd::Settings);
+        Cmd::Tray(ref tuning) | Cmd::Settings(ref tuning) => {
+            let open = matches!(cli_cmd, Cmd::Settings(_));
+            tuning.apply()?;
             let _lock = paths::InstanceLock::acquire().map_err(|e| anyhow::anyhow!("{e}"))?;
             let graph: Arc<dyn Graph> = backend()?;
             let ctl = controller::Controller::new(graph.clone())?;
@@ -103,7 +175,10 @@ fn run() -> Result<()> {
             println!("config:   {}", paths::config_path()?.display());
             println!("trigger:  {}", c.settings.trigger.name());
             println!("duck to:  {}%", c.settings.duck_percent);
-            println!("voice:    {}", c.voice_source.as_ref().map(|s| s.display()).unwrap_or_else(|| "(not selected)".into()));
+            println!(
+                "voice:    {}",
+                c.voice_source.as_ref().map(|s| s.display()).unwrap_or_else(|| "(not selected)".into())
+            );
             println!("mic:      {}", c.mic_source.as_ref().map(|m| m.display()).unwrap_or_else(|| "default".into()));
             if let Some(p) = &c.active_profile {
                 println!("profile:  {p}");
@@ -121,7 +196,8 @@ fn run() -> Result<()> {
         Cmd::SelectSource { index } => {
             let g = backend()?;
             let inputs = g.sink_inputs()?;
-            let input = inputs.iter().find(|i| i.index == index).with_context(|| format!("no playback stream #{index}"))?;
+            let input =
+                inputs.iter().find(|i| i.index == index).with_context(|| format!("no playback stream #{index}"))?;
             let id: AudioIdentity = input.identity();
             let src = configured_source_from_identity(&display_name(&id), &id);
             Config::update(|c| c.voice_source = Some(src.clone()))?;
@@ -174,19 +250,34 @@ fn run() -> Result<()> {
             }
             println!("deleted profile {name}");
         }
-        Cmd::Route { yes_really_route } => {
+        Cmd::Route { yes_really_route, seconds, tuning } => {
             if !yes_really_route {
                 bail!("`route` moves your audio streams onto a virtual sink; pass --yes-really-route to continue");
             }
             let _lock = paths::InstanceLock::acquire().map_err(|e| anyhow::anyhow!("{e}"))?;
+            tuning.apply()?;
             let g: Arc<dyn Graph> = backend()?;
             let config = Config::load()?;
             let store = SettingsStore::new(config.settings.clone());
             let stop = Arc::new(AtomicBool::new(false));
             let s2 = stop.clone();
             ctrlc::set_handler(move || s2.store(true, Ordering::SeqCst))?;
+            if let Some(n) = seconds {
+                let s3 = stop.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(n));
+                    s3.store(true, Ordering::SeqCst);
+                });
+            }
             let load = || Config::load();
-            let ctx = RunContext { stop: &stop, settings: &store, reload_config: true, graph: g, options: RoutingOptions::default(), load_config: &load };
+            let ctx = RunContext {
+                stop: &stop,
+                settings: &store,
+                reload_config: true,
+                graph: g,
+                options: RoutingOptions::default(),
+                load_config: &load,
+            };
             let r = run_until_stopped(&ctx, &mut |e| match e {
                 DuckEvent::Levels { .. } => {}
                 other => println!("{other:?}"),

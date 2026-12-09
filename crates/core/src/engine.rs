@@ -12,9 +12,7 @@ use crate::graph::{Capture, CaptureTarget, Graph, Port, Sink, SinkInput, Virtual
 use crate::identity::{configured_source_from_identity, source_label, AudioIdentity};
 use crate::live::DuckEvent;
 use crate::ramp::VolumeRamp;
-use crate::routing::{
-    missing_links, monitor_links, reconcile_routed, restore_routed, CleanupResult, RoutedStream,
-};
+use crate::routing::{missing_links, monitor_links, reconcile_routed, restore_routed, CleanupResult, RoutedStream};
 use crate::vad::{EnergyTracker, VadState};
 use anyhow::{anyhow, bail, Context, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -173,10 +171,7 @@ pub enum GraphHealth {
 static SINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn unique_sink_name(prefix: &str) -> String {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     format!("{prefix}-{ms}-{}", SINK_COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
@@ -527,10 +522,10 @@ impl RouteSession {
                     // Sink indices can be reused too: only trust the original
                     // index while it still names the sink the session started with.
                     match graph.sinks() {
-                        Ok(sinks) => sinks
-                            .iter()
-                            .any(|s| s.index == sink_index && s.name == real_name)
-                            && graph.move_sink_input_to_index(index, sink_index).is_ok(),
+                        Ok(sinks) => {
+                            sinks.iter().any(|s| s.index == sink_index && s.name == real_name)
+                                && graph.move_sink_input_to_index(index, sink_index).is_ok()
+                        }
                         Err(_) => false,
                     }
                 },
@@ -639,7 +634,8 @@ pub fn find_mic_target(graph: &dyn Graph, mic: Option<&ConfiguredMic>) -> Result
         }
     }
     let selected = selected.unwrap_or(&candidates[0]);
-    let node = selected.props.get("node.name").filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| selected.name.clone());
+    let node =
+        selected.props.get("node.name").filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| selected.name.clone());
     Ok(Some((
         CaptureTarget {
             label: if selected.description.is_empty() { selected.name.clone() } else { selected.description.clone() },
@@ -828,7 +824,12 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
         let start = Instant::now();
         let (mut next_source, mut next_refresh, mut next_sink, mut next_link, mut next_reload, mut next_level) =
             (start, start, start, start, start, start);
-        let mut last_config_state = (config.settings.trigger, config.voice_source.clone(), config.mic_source.clone(), config.never_duck.clone());
+        let mut last_config_state = (
+            config.settings.trigger,
+            config.voice_source.clone(),
+            config.mic_source.clone(),
+            config.never_duck.clone(),
+        );
         let mut exclusions = exclusions;
 
         let degraded = |flag: &mut bool, msg: &str, on_event: &mut dyn FnMut(DuckEvent)| {
@@ -844,10 +845,18 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             if ctx.reload_config && now >= next_reload {
                 if let Ok(fresh) = (ctx.load_config)() {
                     ctx.settings.set(fresh.settings.clone());
-                    let state = (fresh.settings.trigger, fresh.voice_source.clone(), fresh.mic_source.clone(), fresh.never_duck.clone());
+                    let state = (
+                        fresh.settings.trigger,
+                        fresh.voice_source.clone(),
+                        fresh.mic_source.clone(),
+                        fresh.never_duck.clone(),
+                    );
                     // Trigger or source changes need a new session; the "never
                     // duck" list is applied live by the next routing refresh.
-                    if state.0 != last_config_state.0 || state.1 != last_config_state.1 || state.2 != last_config_state.2 {
+                    if state.0 != last_config_state.0
+                        || state.1 != last_config_state.1
+                        || state.2 != last_config_state.2
+                    {
                         end = End::SourceChanged;
                         break;
                     }
@@ -914,7 +923,9 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             if now >= next_refresh {
                 match session.route_existing_outputs(&exclusions) {
                     Ok(_) => refresh_failed = false,
-                    Err(e) => degraded(&mut refresh_failed, &format!("Could not refresh routed streams: {e:#}"), on_event),
+                    Err(e) => {
+                        degraded(&mut refresh_failed, &format!("Could not refresh routed streams: {e:#}"), on_event)
+                    }
                 }
                 next_refresh = now + ROUTE_REFRESH;
             }
@@ -959,13 +970,25 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             let (mut voice, mut level, mut call_l, mut mic_l) = (false, 0.0f64, 0.0f64, 0.0f64);
             if let Some(m) = call_monitor.as_deref().filter(|m| m.audio_seen()) {
                 let e = call_energy.sample(m, now);
-                voice |= call_vad.step(e, active.vad_threshold, VAD_ATTACK, Duration::from_millis(active.hold_ms as u64), now);
+                voice |= call_vad.step(
+                    e,
+                    active.vad_threshold,
+                    VAD_ATTACK,
+                    Duration::from_millis(active.hold_ms as u64),
+                    now,
+                );
                 call_l = e;
                 level = level.max(e);
             }
             if let Some(m) = mic_monitor.as_deref().filter(|m| m.audio_seen()) {
                 let e = mic_energy.sample(m, now);
-                voice |= mic_vad.step(e, active.mic_vad_threshold, VAD_ATTACK, Duration::from_millis(active.hold_ms as u64), now);
+                voice |= mic_vad.step(
+                    e,
+                    active.mic_vad_threshold,
+                    VAD_ATTACK,
+                    Duration::from_millis(active.hold_ms as u64),
+                    now,
+                );
                 mic_l = e;
                 level = level.max(e);
             }
@@ -978,7 +1001,11 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
                 let target = if voice { active.duck_percent as f64 } else { 100.0 };
                 let fade = if voice { active.attack_fade_ms } else { active.release_fade_ms } as u32;
                 if !session.start_ramp(target, fade) {
-                    degraded(&mut volume_degraded, "Monitor volume updates are failing; audio may not be attenuated", on_event);
+                    degraded(
+                        &mut volume_degraded,
+                        "Monitor volume updates are failing; audio may not be attenuated",
+                        on_event,
+                    );
                 }
                 if voice {
                     applied_duck = Some(active.duck_percent);
@@ -990,14 +1017,22 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
                 ducked = voice;
             } else if ducked && applied_duck != Some(active.duck_percent) {
                 if !session.start_ramp(active.duck_percent as f64, active.attack_fade_ms as u32) {
-                    degraded(&mut volume_degraded, "Monitor volume updates are failing; audio may not be attenuated", on_event);
+                    degraded(
+                        &mut volume_degraded,
+                        "Monitor volume updates are failing; audio may not be attenuated",
+                        on_event,
+                    );
                 }
                 applied_duck = Some(active.duck_percent);
                 on_event(DuckEvent::VoiceActive { level, duck_percent: active.duck_percent });
             }
 
             if !session.tick_ramp() {
-                degraded(&mut volume_degraded, "Monitor volume updates are failing; audio may not be attenuated", on_event);
+                degraded(
+                    &mut volume_degraded,
+                    "Monitor volume updates are failing; audio may not be attenuated",
+                    on_event,
+                );
             } else {
                 volume_degraded = false;
             }
@@ -1025,8 +1060,12 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
         }
         if matches!(end, End::RoutingFailed | End::SinkChanged) {
             on_event(DuckEvent::Recovering(
-                if end == End::SinkChanged { "Default output changed; rebuilding the route" } else { "Audio graph changed; rebuilding the route" }
-                    .to_string(),
+                if end == End::SinkChanged {
+                    "Default output changed; rebuilding the route"
+                } else {
+                    "Audio graph changed; rebuilding the route"
+                }
+                .to_string(),
             ));
             interruptible_sleep(ctx.stop, Duration::from_millis(100));
         }
@@ -1054,7 +1093,11 @@ mod tests {
     }
 
     fn call_source() -> ConfiguredSource {
-        ConfiguredSource { application_name: Some("Discord".into()), media_class: Some("Stream/Output/Audio".into()), ..Default::default() }
+        ConfiguredSource {
+            application_name: Some("Discord".into()),
+            media_class: Some("Stream/Output/Audio".into()),
+            ..Default::default()
+        }
     }
 
     fn setup() -> (MockGraph, Arc<dyn Graph>) {
@@ -1121,7 +1164,15 @@ mod tests {
             // Stream 7 died; the server reused its index for a stranger on our sink.
             let mut st = g.state.lock().unwrap();
             st.inputs.retain(|i| i.index != 7);
-            st.inputs.push(SinkInput { index: 7, sink: vindex, props: props(&[("application.name", "Stranger"), ("media.class", "Stream/Output/Audio"), ("object.serial", "other")]) });
+            st.inputs.push(SinkInput {
+                index: 7,
+                sink: vindex,
+                props: props(&[
+                    ("application.name", "Stranger"),
+                    ("media.class", "Stream/Output/Audio"),
+                    ("object.serial", "other"),
+                ]),
+            });
         }
         let result = s.stop();
         assert!(!result.complete, "a stranger on the sink keeps it alive");
@@ -1210,17 +1261,52 @@ mod tests {
 
     #[test]
     fn exact_match_beats_fuzzy_regardless_of_order() {
-        let fuzzy = SinkInput { index: 1, sink: 1, props: props(&[("application.name", "WEBRTC VoiceEngine"), ("application.process.binary", "discord"), ("media.class", "Stream/Output/Audio")]) };
-        let exact = SinkInput { index: 2, sink: 1, props: props(&[("application.name", "Discord"), ("application.process.binary", "discord"), ("media.class", "Stream/Output/Audio")]) };
-        let src = ConfiguredSource { application_name: Some("Discord".into()), application_process_binary: Some("discord".into()), media_class: Some("Stream/Output/Audio".into()), ..Default::default() };
+        let fuzzy = SinkInput {
+            index: 1,
+            sink: 1,
+            props: props(&[
+                ("application.name", "WEBRTC VoiceEngine"),
+                ("application.process.binary", "discord"),
+                ("media.class", "Stream/Output/Audio"),
+            ]),
+        };
+        let exact = SinkInput {
+            index: 2,
+            sink: 1,
+            props: props(&[
+                ("application.name", "Discord"),
+                ("application.process.binary", "discord"),
+                ("media.class", "Stream/Output/Audio"),
+            ]),
+        };
+        let src = ConfiguredSource {
+            application_name: Some("Discord".into()),
+            application_process_binary: Some("discord".into()),
+            media_class: Some("Stream/Output/Audio".into()),
+            ..Default::default()
+        };
         let t = find_call_target(&[fuzzy, exact], &src).unwrap();
         assert!(t.label.starts_with("#2 "));
     }
 
     #[test]
     fn recreated_stream_is_rematched_only_when_unambiguous() {
-        let mk = |i: u32, media: &str| SinkInput { index: i, sink: 1, props: props(&[("application.name", "Firefox"), ("application.process.binary", "firefox"), ("media.name", media), ("media.class", "Stream/Output/Audio")]) };
-        let src = ConfiguredSource { application_process_binary: Some("firefox".into()), media_name: Some("old-tab".into()), media_class: Some("Stream/Output/Audio".into()), ..Default::default() };
+        let mk = |i: u32, media: &str| SinkInput {
+            index: i,
+            sink: 1,
+            props: props(&[
+                ("application.name", "Firefox"),
+                ("application.process.binary", "firefox"),
+                ("media.name", media),
+                ("media.class", "Stream/Output/Audio"),
+            ]),
+        };
+        let src = ConfiguredSource {
+            application_process_binary: Some("firefox".into()),
+            media_name: Some("old-tab".into()),
+            media_class: Some("Stream/Output/Audio".into()),
+            ..Default::default()
+        };
         let one = resolve_call_target(&[mk(5, "new-tab")], &src);
         assert!(one.rematched && one.target.is_some());
         let two = resolve_call_target(&[mk(5, "a"), mk(6, "b")], &src);
@@ -1232,16 +1318,30 @@ mod tests {
 
     // ---- run loop
 
-    fn run_in_thread(g: &MockGraph, config: Config) -> (Arc<AtomicBool>, SettingsStore, std::thread::JoinHandle<(Vec<DuckEvent>, Result<(), String>)>) {
+    fn run_in_thread(
+        g: &MockGraph,
+        config: Config,
+    ) -> (Arc<AtomicBool>, SettingsStore, std::thread::JoinHandle<(Vec<DuckEvent>, Result<(), String>)>) {
         let stop = Arc::new(AtomicBool::new(false));
         let store = SettingsStore::new(config.settings.clone());
         let graph: Arc<dyn Graph> = Arc::new(g.clone());
         let (stop2, store2) = (stop.clone(), store.clone());
         let h = std::thread::spawn(move || {
             let load = move || -> Result<Config> { Ok(config.clone()) };
-            let ctx = RunContext { stop: &stop2, settings: &store2, reload_config: false, graph, options: fast(), load_config: &load };
+            let ctx = RunContext {
+                stop: &stop2,
+                settings: &store2,
+                reload_config: false,
+                graph,
+                options: fast(),
+                load_config: &load,
+            };
             let mut events = Vec::new();
-            let r = run_until_stopped(&ctx, &mut |e| if !matches!(e, DuckEvent::Levels { .. }) { events.push(e) });
+            let r = run_until_stopped(&ctx, &mut |e| {
+                if !matches!(e, DuckEvent::Levels { .. }) {
+                    events.push(e)
+                }
+            });
             (events, r)
         });
         (stop, store, h)
@@ -1364,7 +1464,14 @@ mod tests {
             let mut st = g.state.lock().unwrap();
             st.sinks.push(Sink { index: 2, name: "headset".into(), description: "".into() });
             for (i, n) in ["playback_FL", "playback_FR"].iter().enumerate() {
-                st.ports.push(Port { id: 30 + i as u32, node_id: 2, node_name: "headset".into(), name: n.to_string(), direction: Direction::Input, channel: if i == 0 { "FL".into() } else { "FR".into() } });
+                st.ports.push(Port {
+                    id: 30 + i as u32,
+                    node_id: 2,
+                    node_name: "headset".into(),
+                    name: n.to_string(),
+                    direction: Direction::Input,
+                    channel: if i == 0 { "FL".into() } else { "FR".into() },
+                });
             }
             st.default_sink = "headset".into();
         }

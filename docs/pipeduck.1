@@ -1,4 +1,4 @@
-.TH PIPEDUCK 1 "October 2026" "pipeduck 1.2.0" "User Commands"
+.TH PIPEDUCK 1 "December 2026" "pipeduck 2.0.0" "User Commands"
 .SH NAME
 pipeduck \- automatic audio ducking for PipeWire
 .SH SYNOPSIS
@@ -8,7 +8,7 @@ pipeduck \- automatic audio ducking for PipeWire
 .B pipeduck
 lowers music, games, videos and other playback while speech is detected in a
 selected voice-call stream, in the local microphone, or both. It is designed for
-PipeWire desktops and is normally controlled from a StatusNotifierItem tray icon.
+PipeWire desktops and is normally controlled from a StatusNotifierItem tray icon and a libadwaita settings window.
 .PP
 Audio is routed through a temporary virtual sink. The virtual sink monitor volume
 is faded down and smoothly back to 100% with a configurable smoothstep ramp.
@@ -16,6 +16,11 @@ is faded down and smoothly back to 100% with a configurable smoothstep ramp.
 .TP
 .B tray
 Start the tray (default).
+.TP
+.B settings
+Start the tray and open the settings window (aliases:
+.BR tune ,
+.BR tune-gui ).
 .TP
 .B status
 Show the default sink, playback streams, trigger and current tuning.
@@ -44,18 +49,8 @@ Apply a saved profile.
 .BI "profile-delete " NAME
 Delete a saved profile.
 .TP
-.B tune
-Open the terminal tuner.
-.TP
-.B tune-gui
-Open the GTK4 tuner when built with GUI support.
-.TP
 .B route
 Route streams and duck until interrupted. Requires
-.BR \-\-yes\-really\-route .
-.TP
-.B route-once
-Route for a few seconds as a diagnostic. Requires
 .BR \-\-yes\-really\-route .
 .TP
 .B config-path
@@ -89,7 +84,7 @@ or
 .IR both .
 .TP
 .BI "\-\-seconds " N
-Duration for route-once (default 5).
+Stop \fBroute\fR after this many seconds.
 .TP
 .B \-\-yes\-really\-route
 Acknowledge that the command changes the live PipeWire graph.
@@ -114,9 +109,6 @@ Overrides the base configuration directory.
 .TP
 .B XDG_RUNTIME_DIR
 Used for the single-instance tray lock.
-.TP
-.B PIPEDUCK_ICON_THEME_PATH
-Overrides the icon theme search path.
 .SH DIAGNOSTICS
 The tray reports
 .BR Waiting ,
@@ -155,9 +147,7 @@ index is not moved by mistake. The default sink is not changed back.
 If a stream cannot be moved away safely, the virtual sink is left alive and its
 stream indices are reported. This avoids terminating application audio.
 .B pipeduck route
-and
-.B pipeduck route-once
-then exit with status 1 instead of claiming a clean restore. The abandoned sink
+then exits with status 1 instead of claiming a clean restore. The abandoned sink
 belongs to the PipeDuck process; when the process exits, PipeWire removes it and
 normally moves remaining streams to the current default output. Inspect and
 repair manual leftovers with

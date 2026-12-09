@@ -6,7 +6,7 @@ use gtk::glib;
 use pipeduck_core::config::{validate_profile_name, Config, ConfiguredMic, ConfiguredSource, Trigger};
 use pipeduck_core::graph::{Graph, SinkInput};
 use pipeduck_core::identity::{configured_source_from_identity, display_name};
-use pipeduck_core::live::{HistoryKind, RunState};
+use pipeduck_core::live::HistoryKind;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +23,17 @@ fn save(change: impl FnOnce(&mut Config)) {
     }
 }
 
-fn spin(title: &str, subtitle: &str, min: f64, max: f64, step: f64, digits: u32, value: f64, on: impl Fn(f64) + 'static) -> adw::SpinRow {
+#[allow(clippy::too_many_arguments)]
+fn spin(
+    title: &str,
+    subtitle: &str,
+    min: f64,
+    max: f64,
+    step: f64,
+    digits: u32,
+    value: f64,
+    on: impl Fn(f64) + 'static,
+) -> adw::SpinRow {
     let row = adw::SpinRow::with_range(min, max, step);
     row.set_title(title);
     row.set_subtitle(subtitle);
@@ -81,7 +91,8 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     // ---- status
     let status_group = adw::PreferencesGroup::builder().title("Status").build();
     let status = adw::ActionRow::builder().title("Off").build();
-    let toggle = gtk::Button::builder().label("Turn on").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+    let toggle =
+        gtk::Button::builder().label("Turn on").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     {
         let ctl = ctl.clone();
         toggle.connect_clicked(move |_| ctl.toggle());
@@ -101,7 +112,10 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     page.add(&status_group);
 
     // ---- ducking
-    let duck = adw::PreferencesGroup::builder().title("Ducking").description("Changes apply immediately, even while ducking.").build();
+    let duck = adw::PreferencesGroup::builder()
+        .title("Ducking")
+        .description("Changes apply immediately, even while ducking.")
+        .build();
     let trigger = adw::ComboRow::builder().title("Trigger").subtitle("What makes the other audio duck").build();
     trigger.set_model(Some(&gtk::StringList::new(&["Call stream", "Microphone", "Call or microphone"])));
     let triggers = [Trigger::Call, Trigger::Mic, Trigger::Both];
@@ -112,17 +126,64 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     });
     locked.push(trigger.clone().upcast());
     duck.add(&trigger);
-    duck.add(&spin("Duck to", "Volume of other audio while someone talks (%)", 0.0, 100.0, 1.0, 0, s.duck_percent as f64, |v| save(|c| c.settings.duck_percent = v as i32)));
-    duck.add(&spin("Call sensitivity", "Lower reacts to quieter speech", 0.0025, 0.2, 0.0025, 4, s.vad_threshold, |v| save(|c| c.settings.vad_threshold = v)));
-    duck.add(&spin("Microphone sensitivity", "Threshold for your own voice", 0.0025, 0.2, 0.0025, 4, s.mic_vad_threshold, |v| {
-        save(|c| {
-            c.settings.mic_follows_call = false;
-            c.settings.mic_vad_threshold = v;
-        })
+    duck.add(&spin(
+        "Duck to",
+        "Volume of other audio while someone talks (%)",
+        0.0,
+        100.0,
+        1.0,
+        0,
+        s.duck_percent as f64,
+        |v| save(|c| c.settings.duck_percent = v as i32),
+    ));
+    duck.add(&spin(
+        "Call sensitivity",
+        "Lower reacts to quieter speech",
+        0.0025,
+        0.2,
+        0.0025,
+        4,
+        s.vad_threshold,
+        |v| save(|c| c.settings.vad_threshold = v),
+    ));
+    duck.add(&spin(
+        "Microphone sensitivity",
+        "Threshold for your own voice",
+        0.0025,
+        0.2,
+        0.0025,
+        4,
+        s.mic_vad_threshold,
+        |v| {
+            save(|c| {
+                c.settings.mic_follows_call = false;
+                c.settings.mic_vad_threshold = v;
+            })
+        },
+    ));
+    duck.add(&spin(
+        "Hold",
+        "Keep ducking this long after speech stops (ms)",
+        0.0,
+        4000.0,
+        50.0,
+        0,
+        s.hold_ms as f64,
+        |v| save(|c| c.settings.hold_ms = v as i32),
+    ));
+    duck.add(&spin("Fade out", "How quickly audio ducks (ms)", 0.0, 2000.0, 10.0, 0, s.attack_fade_ms as f64, |v| {
+        save(|c| c.settings.attack_fade_ms = v as i32)
     }));
-    duck.add(&spin("Hold", "Keep ducking this long after speech stops (ms)", 0.0, 4000.0, 50.0, 0, s.hold_ms as f64, |v| save(|c| c.settings.hold_ms = v as i32)));
-    duck.add(&spin("Fade out", "How quickly audio ducks (ms)", 0.0, 2000.0, 10.0, 0, s.attack_fade_ms as f64, |v| save(|c| c.settings.attack_fade_ms = v as i32)));
-    duck.add(&spin("Fade in", "How quickly audio comes back (ms)", 0.0, 3000.0, 10.0, 0, s.release_fade_ms as f64, |v| save(|c| c.settings.release_fade_ms = v as i32)));
+    duck.add(&spin(
+        "Fade in",
+        "How quickly audio comes back (ms)",
+        0.0,
+        3000.0,
+        10.0,
+        0,
+        s.release_fade_ms as f64,
+        |v| save(|c| c.settings.release_fade_ms = v as i32),
+    ));
     page.add(&duck);
 
     // ---- sources
@@ -147,7 +208,8 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
         labels.push(label);
         stream_sources.push(Some(cs));
     }
-    let voice = adw::ComboRow::builder().title("Call stream").subtitle("The app whose audio should trigger ducking").build();
+    let voice =
+        adw::ComboRow::builder().title("Call stream").subtitle("The app whose audio should trigger ducking").build();
     voice.set_model(Some(&gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>())));
     voice.set_selected(selected);
     voice.connect_selected_notify(move |r| {
@@ -161,9 +223,16 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
 
     let mics: Vec<_> = graph.sources().unwrap_or_default().into_iter().filter(|m| !m.is_monitor).collect();
     let mut mic_labels = vec!["System default".to_string()];
-    mic_labels.extend(mics.iter().map(|m| if m.description.is_empty() { m.name.clone() } else { m.description.clone() }));
-    let mic_sel = config.mic_source.as_ref().and_then(|c| mics.iter().position(|m| Some(&m.name) == c.name.as_ref())).map(|p| p as u32 + 1).unwrap_or(0);
-    let mic = adw::ComboRow::builder().title("Microphone").subtitle("Used when the trigger includes the microphone").build();
+    mic_labels
+        .extend(mics.iter().map(|m| if m.description.is_empty() { m.name.clone() } else { m.description.clone() }));
+    let mic_sel = config
+        .mic_source
+        .as_ref()
+        .and_then(|c| mics.iter().position(|m| Some(&m.name) == c.name.as_ref()))
+        .map(|p| p as u32 + 1)
+        .unwrap_or(0);
+    let mic =
+        adw::ComboRow::builder().title("Microphone").subtitle("Used when the trigger includes the microphone").build();
     mic.set_model(Some(&gtk::StringList::new(&mic_labels.iter().map(String::as_str).collect::<Vec<_>>())));
     mic.set_selected(mic_sel);
     let mic_data: Vec<(String, String)> = mics.iter().map(|m| (m.name.clone(), m.description.clone())).collect();
@@ -173,7 +242,10 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
             c.mic_source = if i == 0 {
                 None
             } else {
-                mic_data.get(i - 1).map(|(n, d)| ConfiguredMic { name: Some(n.clone()), label: Some(d.clone()).filter(|d| !d.is_empty()) })
+                mic_data.get(i - 1).map(|(n, d)| ConfiguredMic {
+                    name: Some(n.clone()),
+                    label: Some(d.clone()).filter(|d| !d.is_empty()),
+                })
             }
         });
     });
@@ -186,7 +258,12 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
         .title("Never duck")
         .description("These apps keep playing at full volume.")
         .build();
-    let add_btn = gtk::MenuButton::builder().icon_name("list-add-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Add a playing app").build();
+    let add_btn = gtk::MenuButton::builder()
+        .icon_name("list-add-symbolic")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .tooltip_text("Add a playing app")
+        .build();
     let pop = gtk::Popover::new();
     let pop_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
     pop.set_child(Some(&pop_box));
@@ -194,7 +271,11 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     never.set_header_suffix(Some(&add_btn));
     for src_cfg in &config.never_duck {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&src_cfg.display())).build();
-        let rm = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        let rm = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
         let target = src_cfg.clone();
         let w = window.clone();
         let (c2, g2) = (ctl.clone(), graph.clone());
@@ -228,7 +309,10 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     page.add(&never);
 
     // ---- profiles
-    let prof = adw::PreferencesGroup::builder().title("Profiles").description("Save the current settings and sources under a name.").build();
+    let prof = adw::PreferencesGroup::builder()
+        .title("Profiles")
+        .description("Save the current settings and sources under a name.")
+        .build();
     let name_row = adw::EntryRow::builder().title("New profile name").build();
     let save_btn = gtk::Button::builder().label("Save").valign(gtk::Align::Center).build();
     {
@@ -251,9 +335,16 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
     prof.add(&name_row);
     for name in config.profiles.keys() {
         let active = config.active_profile.as_deref() == Some(name.as_str());
-        let row = adw::ActionRow::builder().title(glib::markup_escape_text(name)).subtitle(if active { "Active" } else { "" }).build();
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(name))
+            .subtitle(if active { "Active" } else { "" })
+            .build();
         let apply = gtk::Button::builder().label("Use").valign(gtk::Align::Center).build();
-        let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        let del = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
         locked.push(apply.clone().upcast());
         {
             let (n, w, c2, g2) = (name.clone(), window.clone(), ctl.clone(), graph.clone());
@@ -284,13 +375,21 @@ fn build_page(ctl: &Arc<Controller>, graph: &Arc<dyn Graph>, window: &Window) ->
 
     // ---- options
     let opts = adw::PreferencesGroup::builder().title("General").build();
-    let notif = adw::SwitchRow::builder().title("Notifications").subtitle("Tell me when audio could not be restored").active(config.notifications).build();
+    let notif = adw::SwitchRow::builder()
+        .title("Notifications")
+        .subtitle("Tell me when audio could not be restored")
+        .active(config.notifications)
+        .build();
     notif.connect_active_notify(|r| {
         let v = r.is_active();
         save(|c| c.notifications = v);
     });
     opts.add(&notif);
-    let auto = adw::SwitchRow::builder().title("Start at login").subtitle("Launch PipeDuck in the tray when you log in").active(crate::autostart::enabled()).build();
+    let auto = adw::SwitchRow::builder()
+        .title("Start at login")
+        .subtitle("Launch PipeDuck in the tray when you log in")
+        .active(crate::autostart::enabled())
+        .build();
     auto.connect_active_notify(|r| {
         if let Err(e) = crate::autostart::set(r.is_active()) {
             log::warn!("autostart: {e:#}");
@@ -349,7 +448,10 @@ fn refresh(page: &Page, ctl: &Arc<Controller>) {
                 HistoryKind::Problem => "⚠",
                 _ => "•",
             };
-            let r = adw::ActionRow::builder().title(glib::markup_escape_text(&e.text)).subtitle(format!("{mark} {t}")).build();
+            let r = adw::ActionRow::builder()
+                .title(glib::markup_escape_text(&e.text))
+                .subtitle(format!("{mark} {t}"))
+                .build();
             page.history.add(&r);
             page.history_rows.borrow_mut().push(r.upcast());
         }
@@ -419,7 +521,12 @@ pub fn run(ctl: Arc<Controller>, graph: Arc<dyn Graph>, quit: Arc<AtomicBool>, o
                 w.present();
                 return;
             }
-            let win = adw::ApplicationWindow::builder().application(app).title("PipeDuck").default_width(560).default_height(760).build();
+            let win = adw::ApplicationWindow::builder()
+                .application(app)
+                .title("PipeDuck")
+                .default_width(560)
+                .default_height(760)
+                .build();
             let w2 = window.clone();
             win.connect_close_request(move |_| {
                 // Hide, keep running in the tray.
@@ -456,4 +563,18 @@ pub fn request_open() {
     });
 }
 
-pub fn _unused(_: RunState) {}
+/// Shows a desktop notification (from any thread) if the user enabled them.
+pub fn notify(title: &str, body: &str) {
+    if !Config::load().map(|c| c.notifications).unwrap_or(true) {
+        return;
+    }
+    let (title, body) = (title.to_string(), body.to_string());
+    glib::MainContext::default().invoke(move || {
+        if let Some(app) = gtk::gio::Application::default() {
+            let n = gtk::gio::Notification::new(&title);
+            n.set_body(Some(&body));
+            n.set_priority(gtk::gio::NotificationPriority::High);
+            app.send_notification(Some("pipeduck-problem"), &n);
+        }
+    });
+}

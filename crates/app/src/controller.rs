@@ -68,6 +68,9 @@ impl Controller {
                 };
                 let live = me.live.clone();
                 let result = run_until_stopped(&ctx, &mut |e: DuckEvent| {
+                    if let DuckEvent::RestoreFailed(m) = &e {
+                        crate::ui::notify("PipeDuck could not restore your audio", m);
+                    }
                     live.apply(&e);
                 });
                 {

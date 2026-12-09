@@ -146,7 +146,8 @@ impl Conn {
                 s.mark_dirty(bits);
             }
         })));
-        let mask = InterestMaskSet::SERVER | InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SINK_INPUT;
+        let mask =
+            InterestMaskSet::SERVER | InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SINK_INPUT;
         let _ = self.context.subscribe(mask, |_| {});
         self.mainloop.unlock();
     }
@@ -228,7 +229,9 @@ impl Conn {
             let s = shared.clone();
             let mut acc: Vec<SinkInput> = Vec::new();
             let _ = introspect.get_sink_input_info_list(move |r| match r {
-                ListResult::Item(i) => acc.push(SinkInput { index: i.index, sink: i.sink, props: props_from(&i.proplist) }),
+                ListResult::Item(i) => {
+                    acc.push(SinkInput { index: i.index, sink: i.sink, props: props_from(&i.proplist) })
+                }
                 ListResult::End => {
                     s.snapshot.lock().unwrap_or_else(|e| e.into_inner()).inputs = std::mem::take(&mut acc);
                     s.revision.fetch_add(1, Ordering::SeqCst);
@@ -280,7 +283,8 @@ fn supervise(shared: Arc<Shared>) {
         let bits = {
             let mut guard = shared.dirty.lock().unwrap_or_else(|e| e.into_inner());
             if *guard == 0 {
-                guard = shared.wake.wait_timeout(guard, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                guard =
+                    shared.wake.wait_timeout(guard, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
             }
             std::mem::take(&mut *guard)
         };
@@ -359,11 +363,7 @@ impl Pulse {
     }
 
     /// Runs a server operation and waits for its verdict.
-    fn operation(
-        &self,
-        what: &str,
-        queue: impl FnOnce(&mut Context, Box<dyn FnMut(bool) + 'static>),
-    ) -> Result<()> {
+    fn operation(&self, what: &str, queue: impl FnOnce(&mut Context, Box<dyn FnMut(bool) + 'static>)) -> Result<()> {
         let (tx, rx) = mpsc::channel::<bool>();
         {
             let mut guard = self.shared.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -373,9 +373,12 @@ impl Pulse {
                 conn.mainloop.unlock();
                 bail!("the PulseAudio server is unavailable");
             }
-            queue(&mut conn.context, Box::new(move |ok| {
-                let _ = tx.send(ok);
-            }));
+            queue(
+                &mut conn.context,
+                Box::new(move |ok| {
+                    let _ = tx.send(ok);
+                }),
+            );
             conn.mainloop.unlock();
         }
         match rx.recv_timeout(Duration::from_millis(1000)) {

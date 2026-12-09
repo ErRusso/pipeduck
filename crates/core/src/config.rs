@@ -369,13 +369,11 @@ impl Config {
     // ---------------------------------------------------------------- writing
 
     pub fn serialize_into(&self, existing: Option<&str>) -> String {
-        let mut doc: DocumentMut = existing
-            .and_then(|t| t.parse().ok())
-            .unwrap_or_else(|| {
-                let mut d = DocumentMut::new();
-                d.decor_mut().set_prefix("# pipeduck configuration\n# https://github.com/ErRusso/pipeduck\n\n");
-                d
-            });
+        let mut doc: DocumentMut = existing.and_then(|t| t.parse().ok()).unwrap_or_else(|| {
+            let mut d = DocumentMut::new();
+            d.decor_mut().set_prefix("# pipeduck configuration\n# https://github.com/ErRusso/pipeduck\n\n");
+            d
+        });
         let root = doc.as_table_mut();
         write_settings(root, &self.settings);
         set_opt_str(root, "active_profile", self.active_profile.as_deref());
@@ -444,8 +442,7 @@ impl Config {
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&tmp, &target)
-                .with_context(|| format!("failed to replace {}", target.display()))?;
+            fs::rename(&tmp, &target).with_context(|| format!("failed to replace {}", target.display()))?;
             Ok(())
         })();
         if result.is_err() {
@@ -678,7 +675,11 @@ application_name = "Zoom"
         for h in handles {
             h.join().unwrap();
         }
-        let leftovers = fs::read_dir(dir.path()).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains(".tmp.")).count();
+        let leftovers = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
         assert_eq!(leftovers, 0);
     }
 

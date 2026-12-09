@@ -14,9 +14,9 @@
 
 <!-- Commands run, and any manual PipeWire testing performed. -->
 
-- [ ] `cmake --build build`
-- [ ] `ctest --test-dir build --output-on-failure`
-- [ ] Formatting checked with `clang-format --dry-run --Werror`
+- [ ] `cargo test --workspace`
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
+- [ ] `cargo fmt --all -- --check`
 - [ ] Tested with a live PipeWire session (call and/or microphone mode)
 
 ## Checklist

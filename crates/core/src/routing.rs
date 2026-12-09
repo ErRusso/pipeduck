@@ -43,12 +43,7 @@ impl RoutedStream {
 pub fn reconcile_routed(routed: Vec<RoutedStream>, current: &[SinkInput], virtual_sink: u32) -> Vec<RoutedStream> {
     routed
         .into_iter()
-        .filter(|s| {
-            current
-                .iter()
-                .find(|i| i.index == s.index)
-                .is_some_and(|i| i.sink == virtual_sink && s.matches(i))
-        })
+        .filter(|s| current.iter().find(|i| i.index == s.index).is_some_and(|i| i.sink == virtual_sink && s.matches(i)))
         .collect()
 }
 
@@ -98,13 +93,10 @@ pub fn restore_routed(
 }
 
 fn node_ports<'a>(ports: &'a [Port], node_name: &str, dir: Direction, prefix: &str) -> Vec<&'a Port> {
-    ports
-        .iter()
-        .filter(|p| p.node_name == node_name && p.direction == dir && p.name.starts_with(prefix))
-        .collect()
+    ports.iter().filter(|p| p.node_name == node_name && p.direction == dir && p.name.starts_with(prefix)).collect()
 }
 
-fn choose_stereo<'a>(ports: Vec<&'a Port>) -> Vec<&'a Port> {
+fn choose_stereo(ports: Vec<&Port>) -> Vec<&Port> {
     for (l, r) in [("FL", "FR"), ("AUX0", "AUX1")] {
         let left = ports.iter().find(|p| p.channel == l);
         let right = ports.iter().find(|p| p.channel == r);

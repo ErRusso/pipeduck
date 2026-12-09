@@ -95,12 +95,26 @@ pub fn props(pairs: &[(&str, &str)]) -> Props {
 
 impl MockGraph {
     pub fn new() -> Self {
-        let mut s = State { next_id: 100, default_sink: "real".into(), default_source: "mic0".into(), ..Default::default() };
+        let mut s =
+            State { next_id: 100, default_sink: "real".into(), default_source: "mic0".into(), ..Default::default() };
         s.sinks.push(Sink { index: 1, name: "real".into(), description: "Speakers".into() });
         for (i, (name, ch)) in [("playback_FL", "FL"), ("playback_FR", "FR")].iter().enumerate() {
-            s.ports.push(Port { id: 10 + i as u32, node_id: 1, node_name: "real".into(), name: name.to_string(), direction: Direction::Input, channel: ch.to_string() });
+            s.ports.push(Port {
+                id: 10 + i as u32,
+                node_id: 1,
+                node_name: "real".into(),
+                name: name.to_string(),
+                direction: Direction::Input,
+                channel: ch.to_string(),
+            });
         }
-        s.sources.push(Source { index: 50, name: "mic0".into(), description: "Microphone".into(), is_monitor: false, props: props(&[("node.name", "mic0")]) });
+        s.sources.push(Source {
+            index: 50,
+            name: "mic0".into(),
+            description: "Microphone".into(),
+            is_monitor: false,
+            props: props(&[("node.name", "mic0")]),
+        });
         Self { state: Arc::new(Mutex::new(s)) }
     }
 
@@ -156,7 +170,12 @@ impl Graph for MockGraph {
         if s.failing_moves.contains(&input) {
             bail!("simulated move failure");
         }
-        let sink = s.sinks.iter().find(|x| x.name == sink_name).map(|x| x.index).ok_or_else(|| anyhow!("no sink {sink_name}"))?;
+        let sink = s
+            .sinks
+            .iter()
+            .find(|x| x.name == sink_name)
+            .map(|x| x.index)
+            .ok_or_else(|| anyhow!("no sink {sink_name}"))?;
         if let Some(i) = s.inputs.iter_mut().find(|i| i.index == input) {
             i.sink = sink;
         }
@@ -210,7 +229,14 @@ impl Graph for MockGraph {
         s.sinks.push(Sink { index, name: name.into(), description: "PipeDuck".into() });
         for (i, (pn, ch)) in [("monitor_FL", "FL"), ("monitor_FR", "FR")].iter().enumerate() {
             let id = s.next_id * 10 + i as u32;
-            s.ports.push(Port { id, node_id: index, node_name: name.into(), name: pn.to_string(), direction: Direction::Output, channel: ch.to_string() });
+            s.ports.push(Port {
+                id,
+                node_id: index,
+                node_name: name.into(),
+                name: pn.to_string(),
+                direction: Direction::Output,
+                channel: ch.to_string(),
+            });
         }
         drop(s);
         Ok(Box::new(MockSink { name: name.into(), state: self.state.clone() }))
