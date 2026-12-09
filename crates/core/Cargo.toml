@@ -1,0 +1,16 @@
+[package]
+name = "pipeduck-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PipeDuck core logic: config, matching, voice activity, routing and the ducking engine"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+toml_edit.workspace = true
+log.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
