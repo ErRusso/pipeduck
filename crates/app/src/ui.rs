@@ -511,7 +511,7 @@ fn install(win: &adw::ApplicationWindow, window: &Window, ctl: &Arc<Controller>,
 
 /// Runs the GTK main loop on the calling (main) thread until `quit` is set.
 pub fn run(ctl: Arc<Controller>, graph: Arc<dyn Graph>, quit: Arc<AtomicBool>, open_at_start: bool) {
-    let app = adw::Application::builder().application_id(APP_ID).flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
+    let app = adw::Application::builder().application_id(APP_ID).build();
     let window: Window = Rc::default();
     let _hold = app.hold();
     {
@@ -577,4 +577,30 @@ pub fn notify(title: &str, body: &str) {
             app.send_notification(Some("pipeduck-problem"), &n);
         }
     });
+}
+
+/// Another PipeDuck owns the lock: ask it (over D-Bus) to show its settings window.
+/// Returns true if a running instance answered.
+pub fn activate_running_instance() -> bool {
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    if app.register(gtk::gio::Cancellable::NONE).is_err() || !app.is_remote() {
+        return false;
+    }
+    app.activate();
+    // Exiting right after: skip GLib's "did not unregister" warning for a remote proxy.
+    std::mem::forget(app);
+    true
+}
+
+/// Sends one notification through the same path as real problems and exits.
+pub fn notify_test() {
+    let app = adw::Application::builder().application_id(APP_ID).flags(gtk::gio::ApplicationFlags::NON_UNIQUE).build();
+    app.connect_activate(|app| {
+        let n = gtk::gio::Notification::new("PipeDuck notification test");
+        n.set_body(Some("If you can read this, restore-failure notifications will reach you."));
+        app.send_notification(Some("pipeduck-test"), &n);
+        let app = app.clone();
+        glib::timeout_add_local_once(Duration::from_millis(1500), move || app.quit());
+    });
+    app.run_with_args::<&str>(&[]);
 }

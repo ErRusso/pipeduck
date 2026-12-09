@@ -17,7 +17,7 @@ test:
 
 install: build
 	install -Dm755 $${CARGO_TARGET_DIR:-target}/release/pipeduck $(DESTDIR)$(BINDIR)/pipeduck
-	install -Dm644 assets/applications/pipeduck.desktop $(DESTDIR)$(DATADIR)/applications/pipeduck.desktop
+	install -Dm644 assets/applications/pipeduck.desktop $(DESTDIR)$(DATADIR)/applications/io.github.errusso.PipeDuck.desktop
 	for f in $$(cd assets/icons && find hicolor -type f); do \
 		install -Dm644 assets/icons/$$f $(DESTDIR)$(DATADIR)/icons/$$f; \
 	done
@@ -26,7 +26,7 @@ install: build
 	install -Dm644 CHANGELOG.md $(DESTDIR)$(DATADIR)/doc/pipeduck/CHANGELOG.md
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/pipeduck $(DESTDIR)$(DATADIR)/applications/pipeduck.desktop \
+	rm -f $(DESTDIR)$(BINDIR)/pipeduck $(DESTDIR)$(DATADIR)/applications/io.github.errusso.PipeDuck.desktop \
 		$(DESTDIR)$(DATADIR)/man/man1/pipeduck.1
 	rm -rf $(DESTDIR)$(DATADIR)/doc/pipeduck
 	for f in $$(cd assets/icons && find hicolor -type f); do rm -f $(DESTDIR)$(DATADIR)/icons/$$f; done

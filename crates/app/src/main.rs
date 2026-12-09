@@ -112,6 +112,9 @@ enum Cmd {
     ProfileSelect { name: String },
     /// Delete a profile
     ProfileDelete { name: String },
+    /// Send a test desktop notification
+    #[command(hide = true)]
+    NotifyTest,
     /// Print the config file path
     ConfigPath,
     /// Write a default config file if none exists
@@ -146,8 +149,19 @@ fn run() -> Result<()> {
     match cli_cmd {
         Cmd::Tray(ref tuning) | Cmd::Settings(ref tuning) => {
             let open = matches!(cli_cmd, Cmd::Settings(_));
+            let _lock = match paths::InstanceLock::acquire() {
+                Ok(l) => l,
+                Err(paths::LockError::AlreadyRunning(pid)) => {
+                    // A second launch (the desktop icon) shows the running instance's window.
+                    if ui::activate_running_instance() {
+                        println!("pipeduck is already running; opened its settings window.");
+                        return Ok(());
+                    }
+                    bail!("pipeduck is already running{}", pid.map(|p| format!(" as process {p}")).unwrap_or_default());
+                }
+                Err(e) => bail!("{e}"),
+            };
             tuning.apply()?;
-            let _lock = paths::InstanceLock::acquire().map_err(|e| anyhow::anyhow!("{e}"))?;
             let graph: Arc<dyn Graph> = backend()?;
             let ctl = controller::Controller::new(graph.clone())?;
             let quit = Arc::new(AtomicBool::new(false));
@@ -160,6 +174,7 @@ fn run() -> Result<()> {
             }
             handle.shutdown();
         }
+        Cmd::NotifyTest => ui::notify_test(),
         Cmd::ConfigPath => println!("{}", paths::config_path()?.display()),
         Cmd::InitConfig => {
             let path = paths::config_path()?;

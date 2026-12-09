@@ -30,6 +30,10 @@ so an existing `config.toml` keeps working.
   only the voice capture; the route and every app's audio are no longer rebuilt, which removes
   audible glitches.
 - The monitor volume is set on both channels of the stereo virtual sink.
+- Starting PipeDuck while it is already running opens the running instance's settings window.
+- `select-mic` takes a microphone name (or `default`), no longer an index.
+- The desktop file is installed as `io.github.errusso.PipeDuck.desktop` so desktop notifications are
+  attributed to PipeDuck.
 - A saved call source that disappeared is re-matched to a single remaining stream of the same
   application instead of waiting forever.
 

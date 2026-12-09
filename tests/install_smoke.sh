@@ -8,7 +8,7 @@ failures=0
 need() { [[ -e "$prefix/$1" ]] || { echo "install-smoke: missing $1" >&2; failures=$((failures + 1)); }; }
 
 need bin/pipeduck
-need share/applications/pipeduck.desktop
+need share/applications/io.github.errusso.PipeDuck.desktop
 need share/icons/hicolor/48x48/apps/pipeduck.png
 need share/man/man1/pipeduck.1
 need share/doc/pipeduck/README.md
