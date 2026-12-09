@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -24,8 +25,36 @@ constexpr auto kSourceCheckInterval = std::chrono::milliseconds(500);
 constexpr auto kRouteRefreshInterval = std::chrono::milliseconds(500);
 constexpr auto kSinkCheckInterval = std::chrono::milliseconds(500);
 constexpr auto kLinkCheckInterval = std::chrono::milliseconds(2000);
+constexpr int kLinkFailureLimit = 2;
 constexpr auto kConfigReloadInterval = std::chrono::milliseconds(250);
 constexpr auto kVadAttack = std::chrono::milliseconds(40);
+// How long the last measured energy stays valid when no new capture buffer
+// arrived. Larger graph quantums deliver buffers less often than the control
+// tick, and that gap must not look like silence.
+constexpr auto kEnergyStaleAfter = std::chrono::milliseconds(250);
+
+// Tracks the freshest energy reading of one capture stream.
+class EnergyTracker {
+public:
+    double sample(const VoiceActivityMonitor& monitor, std::chrono::steady_clock::time_point now) {
+        const uint64_t frames = monitor.frames();
+        if (frames != last_frames_) {
+            last_frames_ = frames;
+            last_energy_ = monitor.energy();
+            last_update_ = now;
+            has_update_ = true;
+        } else if (!has_update_ || now - last_update_ > kEnergyStaleAfter) {
+            return 0.0;
+        }
+        return last_energy_;
+    }
+
+private:
+    uint64_t last_frames_ = 0;
+    double last_energy_ = 0.0;
+    std::chrono::steady_clock::time_point last_update_{};
+    bool has_update_ = false;
+};
 constexpr auto kInitialRoutingBackoff = std::chrono::milliseconds(500);
 constexpr auto kMaxRoutingBackoff = std::chrono::milliseconds(4000);
 
@@ -127,11 +156,17 @@ CallTarget call_target_for(const SinkInput& input) {
 
 std::optional<CallTarget> find_call_target(const std::vector<SinkInput>& inputs,
                                            const ConfiguredSource& source) {
+    // An exact identity match always wins over a fuzzy voice-variant match,
+    // regardless of the order the server lists the streams in.
     for (const auto& input : inputs) {
-        if (!input.identity().matches_configured_source(source)) {
-            continue;
+        if (input.identity().matches_configured_source_exactly(source)) {
+            return call_target_for(input);
         }
-        return call_target_for(input);
+    }
+    for (const auto& input : inputs) {
+        if (input.identity().matches_configured_source(source)) {
+            return call_target_for(input);
+        }
     }
     return std::nullopt;
 }
@@ -179,6 +214,9 @@ DuckingSettings DuckingSettings::normalized() const {
     result.mic_vad_threshold = std::clamp(
         std::isfinite(result.mic_vad_threshold) ? result.mic_vad_threshold : vad_fallback, 0.0025,
         0.2);
+    if (result.mic_follows_call) {
+        result.mic_vad_threshold = result.vad_threshold;
+    }
     result.hold_ms = std::clamp(result.hold_ms, 0, 4000);
     result.attack_fade_ms = std::clamp(result.attack_fade_ms, 0, 2000);
     result.release_fade_ms = std::clamp(result.release_fade_ms, 0, 3000);
@@ -189,6 +227,7 @@ DuckingSettings DuckingSettings::from_config(const Config& config) {
     DuckingSettings settings;
     settings.duck_percent = config.duck_percent;
     settings.vad_threshold = config.vad_threshold;
+    settings.mic_follows_call = !config.mic_vad_threshold.has_value();
     settings.mic_vad_threshold = config.mic_vad_threshold.value_or(config.vad_threshold);
     settings.hold_ms = config.hold_ms;
     settings.attack_fade_ms = config.attack_fade_ms;
@@ -201,7 +240,11 @@ void DuckingSettings::apply_to(Config& config) const {
     const DuckingSettings settings = normalized();
     config.duck_percent = settings.duck_percent;
     config.vad_threshold = settings.vad_threshold;
-    config.mic_vad_threshold = settings.mic_vad_threshold;
+    if (settings.mic_follows_call) {
+        config.mic_vad_threshold.reset();
+    } else {
+        config.mic_vad_threshold = settings.mic_vad_threshold;
+    }
     config.hold_ms = settings.hold_ms;
     config.attack_fade_ms = settings.attack_fade_ms;
     config.release_fade_ms = settings.release_fade_ms;
@@ -243,6 +286,7 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
     };
 
     auto routing_backoff = kInitialRoutingBackoff;
+    auto capture_backoff = kInitialRoutingBackoff;
     while (!stop.load()) {
         if (reload_config) {
             try {
@@ -349,24 +393,8 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
             on_event(event);
         }
 
-        std::optional<RouteSession> session;
-        try {
-            // The worker must never block on a `pactl` fallback. If the
-            // event-driven backend is unavailable, start() fails fast and the
-            // outer loop retries with backoff.
-            RoutingEngine engine(exclusion, config.mic_source, make_pulse_routing_backend(false));
-            session.emplace(engine.start());
-            routing_backoff = kInitialRoutingBackoff;
-        } catch (const std::exception& error) {
-            DuckingEvent event;
-            event.type = DuckingEventType::RoutingFailed;
-            event.message = error.what();
-            on_event(event);
-            interruptible_sleep(stop, routing_backoff);
-            routing_backoff = std::min(routing_backoff * 2, kMaxRoutingBackoff);
-            continue;
-        }
-
+        // Start capture before touching the audio graph: a capture failure must
+        // never move every application's audio onto a new sink and back.
         std::unique_ptr<VoiceActivityMonitor> call_monitor;
         std::unique_ptr<VoiceActivityMonitor> mic_monitor;
         try {
@@ -377,20 +405,40 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
                 mic_monitor = VoiceActivityMonitor::start(*mic);
             }
         } catch (const std::exception& error) {
+            if (call_monitor != nullptr) {
+                call_monitor->stop();
+            }
             DuckingEvent event;
             event.type = DuckingEventType::Message;
             event.message = std::string("Voice capture failed: ") + error.what();
             on_event(event);
-            session->set_neutral();
-            const RouteCleanupResult cleanup = session->stop();
-            if (!cleanup.complete) {
-                DuckingEvent failed;
-                failed.type = DuckingEventType::RestoreFailed;
-                failed.message = describe_cleanup(cleanup);
-                on_event(failed);
-                return;
+            interruptible_sleep(stop, capture_backoff);
+            capture_backoff = std::min(capture_backoff * 2, kMaxRoutingBackoff);
+            continue;
+        }
+        capture_backoff = kInitialRoutingBackoff;
+
+        std::optional<RouteSession> session;
+        try {
+            // The worker must never block on a `pactl` fallback. If the
+            // event-driven backend is unavailable, start() fails fast and the
+            // outer loop retries with backoff.
+            RoutingEngine engine(exclusion, config.mic_source, make_pulse_routing_backend(false));
+            session.emplace(engine.start());
+            routing_backoff = kInitialRoutingBackoff;
+        } catch (const std::exception& error) {
+            if (call_monitor != nullptr) {
+                call_monitor->stop();
             }
-            std::this_thread::sleep_for(kWaitingPoll);
+            if (mic_monitor != nullptr) {
+                mic_monitor->stop();
+            }
+            DuckingEvent event;
+            event.type = DuckingEventType::RoutingFailed;
+            event.message = error.what();
+            on_event(event);
+            interruptible_sleep(stop, routing_backoff);
+            routing_backoff = std::min(routing_backoff * 2, kMaxRoutingBackoff);
             continue;
         }
 
@@ -409,8 +457,8 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
 
         VadState call_vad;
         VadState mic_vad;
-        uint64_t last_call_frames = 0;
-        uint64_t last_mic_frames = 0;
+        EnergyTracker call_energy;
+        EnergyTracker mic_energy;
         bool ducked = false;
         bool volume_degraded = false;
         bool route_refresh_failed = false;
@@ -419,6 +467,8 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
         auto next_route_refresh = std::chrono::steady_clock::now();
         auto next_sink_check = std::chrono::steady_clock::now();
         auto next_link_check = std::chrono::steady_clock::now();
+        std::future<bool> link_check;
+        int link_failures = 0;
         auto next_config_reload = std::chrono::steady_clock::now();
         SessionEnd end = SessionEnd::StopRequested;
 
@@ -519,11 +569,22 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
                 next_sink_check = now + kSinkCheckInterval;
             }
 
-            if (now >= next_link_check) {
-                if (!session->ensure_monitor_links()) {
+            // Verifying links shells out to pw-link, which can take seconds on a
+            // loaded system. Run it off the control thread so VAD sampling and
+            // fades never wait for it, and only give up after repeated failures.
+            if (link_check.valid() &&
+                link_check.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                if (link_check.get()) {
+                    link_failures = 0;
+                } else if (++link_failures >= kLinkFailureLimit) {
                     end = SessionEnd::RoutingFailed;
                     break;
                 }
+            }
+            if (!link_check.valid() && now >= next_link_check) {
+                RouteSession* routed = &*session;
+                link_check = std::async(std::launch::async,
+                                        [routed] { return routed->ensure_monitor_links(); });
                 next_link_check = now + kLinkCheckInterval;
             }
 
@@ -532,9 +593,7 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
             double level = 0.0;
 
             if (call_monitor != nullptr && call_monitor->audio_seen()) {
-                const uint64_t frames = call_monitor->frames();
-                const double energy = frames == last_call_frames ? 0.0 : call_monitor->energy();
-                last_call_frames = frames;
+                const double energy = call_energy.sample(*call_monitor, now);
                 if (call_vad.step(energy, active_settings.vad_threshold, kVadAttack,
                                   std::chrono::milliseconds(active_settings.hold_ms))) {
                     voice_active = true;
@@ -542,9 +601,7 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
                 level = std::max(level, energy);
             }
             if (mic_monitor != nullptr && mic_monitor->audio_seen()) {
-                const uint64_t frames = mic_monitor->frames();
-                const double energy = frames == last_mic_frames ? 0.0 : mic_monitor->energy();
-                last_mic_frames = frames;
+                const double energy = mic_energy.sample(*mic_monitor, now);
                 if (mic_vad.step(energy, active_settings.mic_vad_threshold, kVadAttack,
                                  std::chrono::milliseconds(active_settings.hold_ms))) {
                     voice_active = true;
@@ -603,6 +660,10 @@ void run_until_stopped(const std::atomic<bool>& stop, SettingsStore& settings, b
             std::this_thread::sleep_for(kTickInterval);
         }
 
+        if (link_check.valid()) {
+            // Never tear the session down while a link check may still use it.
+            link_check.wait();
+        }
         if (call_monitor != nullptr) {
             call_monitor->stop();
         }

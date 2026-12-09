@@ -81,6 +81,7 @@ void adjust(DuckingSettings& settings, Row row, int direction) {
         settings.vad_threshold -= static_cast<double>(direction) * 0.0025;
         break;
     case Row::MicSensitivity:
+        settings.mic_follows_call = false;
         settings.mic_vad_threshold -= static_cast<double>(direction) * 0.0025;
         break;
     case Row::DuckPercent:

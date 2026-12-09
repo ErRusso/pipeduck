@@ -17,6 +17,9 @@ struct DuckingSettings {
     int duck_percent = 25;
     double vad_threshold = 0.01;
     double mic_vad_threshold = 0.01;
+    // True while the configuration leaves mic_vad_threshold unset, meaning the
+    // microphone follows vad_threshold. Setting it explicitly clears the link.
+    bool mic_follows_call = true;
     int hold_ms = 700;
     int attack_fade_ms = 80;
     int release_fade_ms = 320;

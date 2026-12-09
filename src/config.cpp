@@ -1,6 +1,7 @@
 #include "pipeduck/config.hpp"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -358,7 +359,16 @@ Config Config::load_or_default() {
 }
 
 void Config::save() const {
-    const auto path = config_path();
+    // Write through symlinks (dotfile managers): replace the real file, never
+    // the link that points at it.
+    auto path = config_path();
+    {
+        std::error_code resolve_error;
+        const auto resolved = std::filesystem::weakly_canonical(path, resolve_error);
+        if (!resolve_error && !resolved.empty()) {
+            path = resolved;
+        }
+    }
     std::filesystem::create_directories(path.parent_path());
     const std::string text = serialize(normalized());
 
@@ -374,6 +384,12 @@ void Config::save() const {
                                  ": " + std::strerror(errno));
     }
     const std::string temporary(template_buffer.data());
+
+    // Keep the permissions of the file being replaced (mkstemp creates 0600).
+    struct stat existing{};
+    if (::stat(path.c_str(), &existing) == 0) {
+        (void)fchmod(fd, existing.st_mode & 07777);
+    }
 
     std::string write_error;
     std::size_t written = 0;
@@ -427,7 +443,7 @@ std::string Config::serialize(const Config& config) {
     }
     emit_settings(output, config.duck_percent, config.vad_threshold, config.mic_vad_threshold,
                   config.hold_ms, config.attack_fade_ms, config.release_fade_ms, config.trigger,
-                  true);
+                  false);
 
     if (config.voice_source.has_value()) {
         output << "\n[voice_source]\n";

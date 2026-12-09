@@ -42,10 +42,10 @@ bool matches_voice_variant(const AudioIdentity& identity, const ConfiguredSource
     const bool identity_hint =
         looks_like_voice_text({identity.application_name, identity.application_process_binary,
                                identity.media_name, identity.media_role, identity.node_name});
-    const bool source_hint =
-        looks_like_voice_text({source.application_name, source.application_process_binary,
-                               source.media_name, source.media_role, source.node_name});
-    return identity_hint || source_hint;
+    // The candidate itself must look like a voice stream. Accepting a match on
+    // the saved source's hint alone would let every stream of the same binary
+    // (notification sounds, music in the same browser) stand in for the call.
+    return identity_hint;
 }
 
 } // namespace
@@ -61,15 +61,17 @@ AudioIdentity AudioIdentity::from_props(const StringMap& props) {
     return identity;
 }
 
+bool AudioIdentity::matches_configured_source_exactly(const ConfiguredSource& source) const {
+    return field_matches(source.application_name, application_name) &&
+           field_matches(source.application_process_binary, application_process_binary) &&
+           field_matches(source.media_name, media_name) &&
+           field_matches(source.media_role, media_role) &&
+           field_matches(source.media_class, media_class) &&
+           field_matches(source.node_name, node_name);
+}
+
 bool AudioIdentity::matches_configured_source(const ConfiguredSource& source) const {
-    const bool exact =
-        field_matches(source.application_name, application_name) &&
-        field_matches(source.application_process_binary, application_process_binary) &&
-        field_matches(source.media_name, media_name) &&
-        field_matches(source.media_role, media_role) &&
-        field_matches(source.media_class, media_class) &&
-        field_matches(source.node_name, node_name);
-    return exact || matches_voice_variant(*this, source);
+    return matches_configured_source_exactly(source) || matches_voice_variant(*this, source);
 }
 
 bool AudioIdentity::matches_stable_source(const ConfiguredSource& source) const {

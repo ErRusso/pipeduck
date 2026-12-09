@@ -1719,6 +1719,7 @@ void test_settings() {
     pipeduck::DuckingSettings settings;
     settings.duck_percent = 140;
     settings.vad_threshold = 0.0;
+    settings.mic_follows_call = false;
     settings.mic_vad_threshold = 0.5;
     settings.hold_ms = 9000;
     settings.release_fade_ms = 5000;
@@ -1734,6 +1735,96 @@ void test_settings() {
 }
 
 } // namespace
+
+void test_review_fixes() {
+    g_current_test = "review-fixes";
+
+    // #43: saving through a symlinked config keeps the symlink and writes the target.
+    {
+        const auto root = std::filesystem::temp_directory_path() / "pipeduck-test-symlink";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "dotfiles");
+        std::filesystem::create_directories(root / "config" / "pipeduck");
+        const auto target = root / "dotfiles" / "config.toml";
+        {
+            std::ofstream(target) << "duck_percent = 10\n";
+        }
+        std::filesystem::create_symlink(target, root / "config" / "pipeduck" / "config.toml");
+        setenv("XDG_CONFIG_HOME", (root / "config").c_str(), 1);
+
+        pipeduck::Config config = pipeduck::Config::load();
+        CHECK(config.duck_percent == 10);
+        config.duck_percent = 33;
+        config.save();
+        CHECK(std::filesystem::is_symlink(root / "config" / "pipeduck" / "config.toml"));
+        CHECK(pipeduck::Config::load().duck_percent == 33);
+        std::ifstream written(target);
+        std::string text((std::istreambuf_iterator<char>(written)),
+                         std::istreambuf_iterator<char>());
+        CHECK(text.find("duck_percent = 33") != std::string::npos);
+        unsetenv("XDG_CONFIG_HOME");
+        std::filesystem::remove_all(root);
+    }
+
+    // #44: an unset microphone threshold stays unset through a settings round trip.
+    {
+        pipeduck::Config config = pipeduck::Config::defaults();
+        auto settings = pipeduck::DuckingSettings::from_config(config);
+        CHECK(settings.mic_follows_call);
+        settings.vad_threshold = 0.05;
+        settings = settings.normalized();
+        CHECK(std::abs(settings.mic_vad_threshold - 0.05) < 1e-9);
+        settings.apply_to(config);
+        CHECK(!config.mic_vad_threshold.has_value());
+        CHECK(pipeduck::Config::serialize(config).find("mic_vad_threshold") == std::string::npos);
+
+        settings.mic_follows_call = false;
+        settings.mic_vad_threshold = 0.03;
+        settings.apply_to(config);
+        CHECK(config.mic_vad_threshold.has_value());
+
+        pipeduck::CliOptions cli;
+        CHECK(!cli.has_setting_overrides());
+        cli.hold_ms = 100;
+        CHECK(cli.has_setting_overrides());
+    }
+
+    // #47: a saved voice hint alone must not match unrelated streams, and an
+    // exact match wins over a fuzzy one regardless of listing order.
+    {
+        pipeduck::ConfiguredSource call;
+        call.application_process_binary = "firefox";
+        call.media_name = "WebRTC call";
+        call.media_class = "Stream/Output/Audio";
+        const auto music = pipeduck::AudioIdentity::from_props({
+            {"application.name", "Firefox"},
+            {"application.process.binary", "firefox"},
+            {"media.name", "Album Track"},
+            {"media.class", "Stream/Output/Audio"},
+        });
+        CHECK(!music.matches_configured_source(call));
+
+        pipeduck::SinkInput fuzzy;
+        fuzzy.index = 1;
+        fuzzy.properties = {{"application.name", "WEBRTC VoiceEngine"},
+                            {"application.process.binary", "discord"},
+                            {"media.class", "Stream/Output/Audio"}};
+        pipeduck::SinkInput exact;
+        exact.index = 2;
+        exact.properties = {{"application.name", "Discord"},
+                            {"application.process.binary", "discord"},
+                            {"media.class", "Stream/Output/Audio"}};
+        pipeduck::ConfiguredSource discord;
+        discord.application_name = "Discord";
+        discord.application_process_binary = "discord";
+        discord.media_class = "Stream/Output/Audio";
+        const auto picked = pipeduck::find_call_target({fuzzy, exact}, discord);
+        CHECK(picked.has_value());
+        if (picked.has_value()) {
+            CHECK(picked->label.rfind("#2 ", 0) == 0);
+        }
+    }
+}
 
 int main() {
     test_common();
@@ -1766,6 +1857,7 @@ int main() {
     test_nonblocking_ramp();
     test_tray_state();
     test_settings();
+    test_review_fixes();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

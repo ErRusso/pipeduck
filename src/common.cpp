@@ -4,6 +4,8 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -14,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -343,7 +346,53 @@ std::filesystem::path runtime_dir() {
     if (const auto xdg = getenv_string("XDG_RUNTIME_DIR")) {
         return std::filesystem::path(*xdg);
     }
-    return std::filesystem::temp_directory_path();
+    // Never share a predictable directory in a world-writable location: use a
+    // per-user name and verify ownership and mode before trusting it.
+    const auto directory = std::filesystem::temp_directory_path() /
+                           ("pipeduck-run-" + std::to_string(static_cast<unsigned long>(getuid())));
+    if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
+        throw std::runtime_error("cannot create " + directory.string() + ": " +
+                                 std::strerror(errno));
+    }
+    struct stat info{};
+    if (lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != getuid() ||
+        (info.st_mode & 077) != 0) {
+        throw std::runtime_error(directory.string() +
+                                 " is not a private directory owned by you; set XDG_RUNTIME_DIR");
+    }
+    return directory;
+}
+
+std::string instance_lock_path() {
+    const auto path = runtime_dir() / "pipeduck" / "tray.lock";
+    std::filesystem::create_directories(path.parent_path());
+    return path.string();
+}
+
+int acquire_instance_lock() {
+    const std::string path = instance_lock_path();
+    const int fd = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        throw std::runtime_error("could not open the lock file " + path);
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        std::string pid;
+        {
+            std::ifstream input(path);
+            std::getline(input, pid);
+        }
+        close(fd);
+        throw std::runtime_error("pipeduck is already running" +
+                                 (pid.empty() ? std::string() : " as process " + pid));
+    }
+    if (ftruncate(fd, 0) != 0) {
+        // The lock itself is what matters; the PID is informational.
+    }
+    const std::string pid = std::to_string(getpid()) + "\n";
+    if (write(fd, pid.data(), pid.size()) < 0) {
+        // Informational only.
+    }
+    return fd;
 }
 
 std::string unique_instance_name(const std::string& prefix) {

@@ -1,0 +1,29 @@
+Source: pipeduck
+Section: sound
+Priority: optional
+Maintainer: ErRusso <ErRusso@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+ cmake,
+ pkg-config,
+ libpipewire-0.3-dev,
+ libpulse-dev,
+ libjson-c-dev,
+ libglib2.0-dev,
+ libgtk-4-dev,
+ libncurses-dev
+Standards-Version: 4.6.2
+Homepage: https://github.com/ErRusso/pipeduck
+Rules-Requires-Root: no
+
+Package: pipeduck
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, pipewire, pipewire-bin, pulseaudio-utils
+Recommends: pipewire-pulse, wireplumber
+Description: automatic audio ducking for PipeWire, controlled from the tray
+ PipeDuck lowers the volume of other applications while someone speaks in a
+ voice call (or while you speak into your microphone) and restores it smoothly
+ afterwards. It runs as a StatusNotifierItem tray icon and also offers a
+ command line, a terminal tuner and an optional GTK4 tuner.
+ .
+ A StatusNotifierItem tray host is needed to see the icon: KDE Plasma has one,
+ GNOME needs an AppIndicator extension.

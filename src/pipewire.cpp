@@ -284,7 +284,17 @@ struct VoiceActivityMonitor::Impl {
         }
         const uint32_t offset = audio_data->chunk->offset;
         const uint32_t size = audio_data->chunk->size;
-        if (size == 0 || offset >= audio_data->maxsize) {
+        if (size == 0 || offset >= audio_data->maxsize ||
+            (audio_data->chunk->flags & (SPA_CHUNK_FLAG_EMPTY | SPA_CHUNK_FLAG_CORRUPTED)) != 0) {
+            // Empty chunks are silence and their contents are not guaranteed
+            // to be zero; corrupted ones are not trustworthy. Count them as
+            // silence so the capture still counts as alive.
+            if (size != 0 && offset < audio_data->maxsize) {
+                self->smoothed_energy *= 0.45;
+                self->energy.store(self->smoothed_energy, std::memory_order_relaxed);
+                self->audio_seen.store(true, std::memory_order_relaxed);
+                self->frames.fetch_add(1, std::memory_order_relaxed);
+            }
             pw_stream_queue_buffer(self->stream, buffer);
             return;
         }
@@ -404,6 +414,12 @@ std::unique_ptr<VoiceActivityMonitor> VoiceActivityMonitor::start(const CaptureT
         pw_properties_set(properties, PW_KEY_TARGET_OBJECT, target.object_serial->c_str());
     } else if (target.node_name.has_value() && !target.node_name->empty()) {
         pw_properties_set(properties, PW_KEY_TARGET_OBJECT, target.node_name->c_str());
+    }
+    if (target.object_serial.has_value() || target.node_name.has_value()) {
+        // If the target vanishes, stay unlinked instead of silently capturing
+        // the default source (which would sample the wrong audio).
+        pw_properties_set(properties, "node.dont-fallback", "true");
+        pw_properties_set(properties, "node.dont-reconnect", "true");
     }
     if (target.sink_monitor) {
         pw_properties_set(properties, PW_KEY_STREAM_CAPTURE_SINK, "true");

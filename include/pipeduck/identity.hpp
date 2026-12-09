@@ -17,6 +17,8 @@ struct AudioIdentity {
 
     static AudioIdentity from_props(const StringMap& props);
     bool matches_configured_source(const ConfiguredSource& source) const;
+    // Every configured field equals the stream's value; no fuzzy voice matching.
+    bool matches_configured_source_exactly(const ConfiguredSource& source) const;
     // Compares only the fields an application keeps across restarts (binary or
     // application name, plus the media class). Used as a fallback when the
     // configured stream was re-created with new volatile fields.

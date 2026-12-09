@@ -33,7 +33,7 @@ void handle_signal(int) {
 }
 
 void install_signal_handlers() {
-    struct sigaction action {};
+    struct sigaction action{};
     action.sa_handler = handle_signal;
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, nullptr);
@@ -92,6 +92,7 @@ pipeduck::DuckingSettings resolve_settings(const pipeduck::Config& config,
         settings.vad_threshold = *cli.vad_threshold;
     }
     if (cli.mic_vad_threshold.has_value()) {
+        settings.mic_follows_call = false;
         settings.mic_vad_threshold = *cli.mic_vad_threshold;
     }
     if (cli.hold_ms.has_value()) {
@@ -271,6 +272,13 @@ int run_route(const pipeduck::CliOptions& cli, bool once) {
     const pipeduck::Config config = pipeduck::Config::load_or_default();
     const pipeduck::DuckingSettings settings = resolve_settings(config, cli);
 
+    // Routing sessions rebuild the live audio graph; only one PipeDuck process
+    // (tray or CLI) may do that at a time. The lock is released at exit.
+    const int lock_fd = pipeduck::acquire_instance_lock();
+    (void)lock_fd;
+
+    install_signal_handlers();
+
     if (once) {
         pipeduck::RoutingEngine engine(config.voice_source, config.mic_source);
         auto session = engine.start();
@@ -286,9 +294,11 @@ int run_route(const pipeduck::CliOptions& cli, bool once) {
         std::cout << "Routing active through " << session.virtual_sink_name() << " at "
                   << settings.duck_percent << "% for " << cli.seconds << " seconds.\n";
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cli.seconds);
-        while (std::chrono::steady_clock::now() < deadline) {
+        while (!g_stop.load() && std::chrono::steady_clock::now() < deadline) {
             session.route_existing_outputs(config.voice_source);
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            for (int i = 0; i < 10 && !g_stop.load(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
         }
         session.set_neutral();
         const auto cleanup = session.stop();
@@ -300,7 +310,6 @@ int run_route(const pipeduck::CliOptions& cli, bool once) {
         return 0;
     }
 
-    install_signal_handlers();
     pipeduck::SettingsStore store(settings);
     std::cout << "Ducking is active. Press Ctrl+C to stop.\n";
     bool restore_failed = false;
@@ -433,8 +442,13 @@ int main(int argc, char** argv) {
         case Command::Tray: {
             Config config = Config::load_or_default();
             const DuckingSettings settings = resolve_settings(config, cli);
-            settings.apply_to(config);
-            config.save();
+            // Only touch the config file when a command-line override was given;
+            // a plain launch must leave the user's file (comments, symlinks,
+            // unset keys) alone.
+            if (cli.has_setting_overrides()) {
+                settings.apply_to(config);
+                config.save();
+            }
             return run_tray(TrayOptions{settings});
         }
         }

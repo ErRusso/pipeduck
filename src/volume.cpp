@@ -3,6 +3,7 @@
 #include <pulse/pulseaudio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -19,6 +20,14 @@ struct VolumeController::Impl {
     pa_context* context = nullptr;
     bool ready = false;
     bool failed = false;
+    // Set by the completion callback when the server rejected a volume change.
+    std::atomic<bool> rejected{false};
+
+    static void result_callback(pa_context*, int success, void* userdata) {
+        if (success == 0) {
+            static_cast<Impl*>(userdata)->rejected.store(true);
+        }
+    }
 
     static void state_callback(pa_context* context, void* userdata) {
         auto* self = static_cast<Impl*>(userdata);
@@ -55,7 +64,7 @@ struct VolumeController::Impl {
             return;
         }
         pa_context_set_state_callback(context, state_callback, this);
-        if (pa_context_connect(context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
+        if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) {
             failed = true;
         }
         while (!ready && !failed) {
@@ -89,6 +98,11 @@ struct VolumeController::Impl {
         if (!available()) {
             return false;
         }
+        // Report a rejection of the previous request now, so retry/backoff sees
+        // server-side failures that the queued call cannot.
+        if (rejected.exchange(false)) {
+            return false;
+        }
         const double clamped = std::clamp(percent, 0.0, 150.0);
         pa_volume_t volume =
             static_cast<pa_volume_t>(std::llround(clamped / 100.0 * PA_VOLUME_NORM));
@@ -100,7 +114,7 @@ struct VolumeController::Impl {
             return false;
         }
         pa_operation* operation = pa_context_set_source_volume_by_name(
-            context, source_name.c_str(), &channel_volume, nullptr, nullptr);
+            context, source_name.c_str(), &channel_volume, &Impl::result_callback, this);
         const bool ok = operation != nullptr;
         if (operation != nullptr) {
             pa_operation_unref(operation);

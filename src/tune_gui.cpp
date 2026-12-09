@@ -66,6 +66,8 @@ std::string sensitivity_label(double threshold) {
 
 DuckingSettings settings_from_widgets(TunerContext& context) {
     DuckingSettings settings;
+    // The GUI exposes an explicit microphone slider, so its value is authoritative.
+    settings.mic_follows_call = false;
     settings.vad_threshold = threshold_from_percent(scale_value(context.sensitivity));
     settings.mic_vad_threshold = threshold_from_percent(scale_value(context.mic_sensitivity));
     settings.duck_percent = static_cast<int>(std::lround(scale_value(context.duck)));

@@ -20,3 +20,15 @@
 # Python cache
 __pycache__/
 *.pyc
+
+# Packaging build output
+/debian/.debhelper/
+/debian/pipeduck/
+/debian/*.debhelper*
+/debian/*.substvars
+/debian/files
+/debian/debhelper-build-stamp
+/packaging/arch/*/src/
+/packaging/arch/*/pkg/
+/packaging/arch/*/*.pkg.tar.*
+/packaging/arch/*/pipeduck/

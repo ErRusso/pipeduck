@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(pipeduck
-    VERSION 1.2.0
+    VERSION 1.2.1
     DESCRIPTION "Automatic audio ducking for PipeWire, controlled from the system tray"
     HOMEPAGE_URL "https://github.com/ErRusso/pipeduck"
     LANGUAGES CXX)
@@ -68,8 +68,19 @@ target_include_directories(pipeduck_core
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(pipeduck_core
     PUBLIC PkgConfig::PIPEWIRE PkgConfig::PULSE PkgConfig::JSONC)
-target_compile_definitions(pipeduck_core
-    PRIVATE PIPEDUCK_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
+# Running straight from a build tree can fall back to the checkout's icons. That
+# embeds an absolute path, so it is off for release builds (reproducible output).
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+    set(_pipeduck_dev_assets_default OFF)
+else()
+    set(_pipeduck_dev_assets_default ON)
+endif()
+option(PIPEDUCK_DEV_ASSETS_PATH "Embed the source assets path for running from a build tree"
+    ${_pipeduck_dev_assets_default})
+if(PIPEDUCK_DEV_ASSETS_PATH)
+    target_compile_definitions(pipeduck_core
+        PRIVATE PIPEDUCK_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
+endif()
 target_compile_options(pipeduck_core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(pipeduck
