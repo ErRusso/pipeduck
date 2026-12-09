@@ -11,7 +11,7 @@ makedepends=('cmake' 'pkgconf')
 # pw-link ships with pipewire, pactl with libpulse; a StatusNotifierItem tray
 # host (KDE Plasma, or an AppIndicator extension on GNOME) is needed to see the icon.
 source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('SKIP') # replaced with the release's .sha256 when the release is published
+sha256sums=('67a6a5695c94f6f6f77861f1315bff88dcd8b79591246cc6f5a51be06b222db8')
 
 build() {
   cmake -S "$pkgname-$pkgver" -B build \
