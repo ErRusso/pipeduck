@@ -6,6 +6,11 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- New logo, application icon, symbolic icon and tray icons: one bent pipe that forms a duck. The
+  artwork now has SVG sources.
+
 ## [2.0.1] - 2026-12-09
 
 ### Fixed

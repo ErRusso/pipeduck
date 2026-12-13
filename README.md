@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/hicolor/256x256/apps/pipeduck.png" alt="PipeDuck logo" width="256">
+  <img src="assets/icons/source-pipeduck.png" alt="PipeDuck logo" width="320">
 </p>
 
 # PipeDuck
@@ -386,7 +386,8 @@ the ducking engine behind a `Graph` trait, tested against an in-memory mock grap
 `pipeduck-audio` (PipeWire and libpulse backend) and `pipeduck` (CLI, tray and window). The unit
 suite needs no audio server or display.
 
-Regenerate the application, symbolic and tray icons after editing the master logo:
+Regenerate the application, symbolic and tray icons after editing the SVG sources in `assets/icons`
+(needs `rsvg-convert`):
 
 ```bash
 python3 -m pip install pillow

@@ -39,8 +39,14 @@ libpulse, GTK 4 and libadwaita.
 
 ## Regenerating icons
 
-The master logo is `assets/icons/source-pipeduck.png` (1024x1024). After changing it, regenerate
-the hicolor application icons, symbolic icons and StatusNotifierItem ARGB pixmaps:
+The logo sources are SVG files in `assets/icons`:
+
+- `source-pipeduck.svg`: full logo with wordmark (1024x1024)
+- `source-pipeduck-mark.svg`: application and tray icon
+- `source-pipeduck-symbolic.svg`: monochrome glyph
+
+After you change a source, regenerate the PNG and ARGB files. You need `rsvg-convert` (librsvg)
+and Pillow:
 
 ```bash
 python3 -m pip install pillow
@@ -49,13 +55,14 @@ scripts/generate-icons.py
 
 The script writes:
 
+- `assets/icons/source-pipeduck.png`
 - `assets/icons/hicolor/<size>/apps/pipeduck.png`
 - `assets/icons/hicolor/<size>/apps/pipeduck-symbolic.png`
 - `assets/icons/pixmap/pipeduck-<size>.argb`
 - `assets/icons/pixmap/pipeduck-on-<size>.argb`
-- `assets/icons/source-pipeduck-mark.png` and `source-pipeduck-on.png`
 
-Commit the generated assets together with the master. The tray embeds the ARGB pixmaps at build time.
+Commit the generated assets together with the sources. The tray embeds the ARGB pixmaps at build
+time.
 
 ## Integration testing
 
