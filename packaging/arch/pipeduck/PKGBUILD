@@ -1,6 +1,6 @@
 # Maintainer: ErRusso <https://github.com/ErRusso>
 pkgname=pipeduck
-pkgver=2.0.1
+pkgver=2.1.0
 pkgrel=1
 pkgdesc='Automatic audio ducking for PipeWire, with a tray icon and a libadwaita settings window'
 arch=('x86_64' 'aarch64')

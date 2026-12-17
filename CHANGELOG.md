@@ -6,6 +6,8 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-17
+
 ### Added
 
 - Per-app duck levels: an app can duck to its own volume (`[[app_level]]` in the config, a
