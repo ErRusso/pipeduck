@@ -43,7 +43,8 @@ pub struct Ui {
     pub graph: Arc<dyn Graph>,
     pub toasts: adw::ToastOverlay,
     stack: adw::ViewStack,
-    pages: RefCell<Vec<gtk::Widget>>,
+    /// One fixed container per tab; a rebuild only swaps what is inside.
+    bins: Vec<adw::Bin>,
     refs: RefCell<Option<Refs>>,
     closed: Cell<bool>,
     building: Cell<bool>,
@@ -63,26 +64,13 @@ fn populate(ui: &Rc<Ui>) {
     }
     let config = Config::load().unwrap_or_default();
     ui.building.set(true);
-    let tab = ui.stack.visible_child_name();
-    for p in ui.pages.borrow_mut().drain(..) {
-        ui.stack.remove(&p);
-    }
     let mut locked: Vec<gtk::Widget> = Vec::new();
     let (home_page, home_refs) = home::build(ui, &config, &mut locked);
     let sources_page = sources::build(ui, &config, &mut locked);
     let apps_page = apps::build(ui, &config);
     let (activity_page, activity_refs) = activity::build();
-    for (page, name, title, icon) in [
-        (&home_page, "home", "Home", "go-home-symbolic"),
-        (&sources_page, "sources", "Sources", "audio-input-microphone-symbolic"),
-        (&apps_page, "apps", "Apps", "view-list-symbolic"),
-        (&activity_page, "activity", "Activity", "document-open-recent-symbolic"),
-    ] {
-        ui.stack.add_titled_with_icon(page, Some(name), title, icon);
-        ui.pages.borrow_mut().push(page.clone());
-    }
-    if let Some(t) = tab {
-        ui.stack.set_visible_child_name(&t);
+    for (bin, page) in ui.bins.iter().zip([&home_page, &sources_page, &apps_page, &activity_page]) {
+        bin.set_child(Some(page));
     }
     *ui.refs.borrow_mut() = Some(Refs { home: home_refs, activity: activity_refs, locked });
     ui.building.set(false);
@@ -118,6 +106,18 @@ fn build_window(
     let stack = adw::ViewStack::new();
     let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     let bar = adw::ViewSwitcherBar::builder().stack(&stack).build();
+
+    let mut bins = Vec::new();
+    for (name, title, icon) in [
+        ("home", "Home", "go-home-symbolic"),
+        ("sources", "Sources", "audio-input-microphone-symbolic"),
+        ("apps", "Apps", "view-list-symbolic"),
+        ("activity", "Activity", "document-open-recent-symbolic"),
+    ] {
+        let bin = adw::Bin::new();
+        stack.add_titled_with_icon(&bin, Some(name), title, icon);
+        bins.push(bin);
+    }
 
     let menu = gtk::gio::Menu::new();
     let prefs = gtk::gio::Menu::new();
@@ -168,7 +168,7 @@ fn build_window(
         graph: graph.clone(),
         toasts,
         stack,
-        pages: RefCell::new(Vec::new()),
+        bins,
         refs: RefCell::new(None),
         closed: Cell::new(false),
         building: Cell::new(false),
@@ -282,8 +282,8 @@ pub fn run(ctl: Arc<Controller>, graph: Arc<dyn Graph>, quit: Arc<AtomicBool>, o
                 // reference cycles between the widgets' handlers and the window.
                 ui2.closed.set(true);
                 *ui2.refs.borrow_mut() = None;
-                for p in ui2.pages.borrow_mut().drain(..) {
-                    ui2.stack.remove(&p);
+                for bin in &ui2.bins {
+                    bin.set_child(gtk::Widget::NONE);
                 }
                 *slot2.borrow_mut() = None;
                 glib::Propagation::Proceed
