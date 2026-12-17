@@ -29,11 +29,18 @@ pub struct SinkInput {
     pub index: u32,
     pub sink: u32,
     pub props: Props,
+    /// The stream's own volume as a percentage (average over channels), if known.
+    /// Stored as hundredths of a percent so the type stays `Eq`.
+    pub volume_centi: Option<u32>,
+    pub channels: u8,
 }
 
 impl SinkInput {
     pub fn identity(&self) -> AudioIdentity {
         AudioIdentity::from_props(&self.props)
+    }
+    pub fn volume_percent(&self) -> Option<f64> {
+        self.volume_centi.map(|v| f64::from(v) / 100.0)
     }
     pub fn serial(&self) -> Option<&str> {
         self.props.get("object.serial").map(String::as_str).filter(|s| !s.is_empty())
@@ -102,6 +109,8 @@ pub trait Graph: Send + Sync {
     fn move_sink_input_to_index(&self, input: u32, sink_index: u32) -> Result<()>;
     /// Sets the volume of a source (here: a virtual sink's monitor).
     fn set_source_volume(&self, source_name: &str, percent: f64) -> Result<()>;
+    /// Sets one playback stream's own volume (all channels the same).
+    fn set_sink_input_volume(&self, input: u32, channels: u8, percent: f64) -> Result<()>;
 
     fn ports(&self) -> Result<Vec<Port>>;
     fn links(&self) -> Result<Vec<Link>>;

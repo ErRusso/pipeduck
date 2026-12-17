@@ -75,8 +75,13 @@ fn run(
             *pw::keys::MEDIA_ROLE => "Communication",
             *pw::keys::NODE_NAME => "pipeduck-vad",
             *pw::keys::NODE_DONT_RECONNECT => "true",
-            "node.passive" => "true",
         };
+        // A call stream is only measured while it plays, so it stays passive. A
+        // microphone must not be passive: a passive stream never wakes an idle
+        // (suspended) microphone, so the level stayed empty outside calls.
+        if target.sink_monitor {
+            props.insert("node.passive", "true");
+        }
         // Do not fall back to another device if the target vanishes: that would
         // silently measure the wrong audio.
         props.insert("node.dont-fallback", "true");

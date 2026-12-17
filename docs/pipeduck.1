@@ -25,8 +25,11 @@ Start the tray and open the settings window (aliases:
 .B status
 Show the default sink, playback streams, trigger and current tuning.
 .TP
+.B toggle, on, off
+Turn ducking on or off in the running instance (over D\-Bus).
+.TP
 .B sources
-List playback streams selectable as call audio.
+List playback streams selectable as call audio. A star marks streams that look like a call app.
 .TP
 .BI "select-source " ID
 Save a playback stream as the voice-call source.
@@ -36,6 +39,12 @@ List microphones selectable for microphone-triggered ducking.
 .TP
 .BI "select-mic " "NAME|ID"
 Save a microphone by source name or index.
+.TP
+.BI "app-level " "NAME PERCENT"
+Give an app its own duck level (0\-100) while others duck to the shared level.
+.TP
+.BI "app-level-remove " NAME
+Remove an app's own duck level.
 .TP
 .B profiles
 List saved ducking profiles and mark the active one.

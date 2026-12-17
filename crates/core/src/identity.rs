@@ -84,6 +84,26 @@ impl AudioIdentity {
         looks_like_voice_text(self.parts())
     }
 
+    /// True for streams that are probably a voice call: the voice heuristic above
+    /// plus more well-known call apps. Used only to suggest a call stream; it never
+    /// decides which stream is ducked or excluded.
+    pub fn is_suggested_call_app(&self) -> bool {
+        const EXTRA: [&str; 7] = ["slack", "element", "webex", "jitsi", "meet", "whatsapp", "facetime"];
+        if !self.is_playback_stream() {
+            return false;
+        }
+        if self.looks_like_voice_source() {
+            return true;
+        }
+        let text = [&self.application_name, &self.application_process_binary]
+            .into_iter()
+            .filter_map(|p| p.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        EXTRA.iter().any(|n| text.contains(n))
+    }
+
     /// Every configured field equals the stream's value; no fuzzy matching.
     pub fn matches_exactly(&self, s: &ConfiguredSource) -> bool {
         field_matches(&s.application_name, &self.application_name)
@@ -223,6 +243,30 @@ mod tests {
 
     fn identity(pairs: &[(&str, &str)]) -> AudioIdentity {
         AudioIdentity::from_props(&pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
+    #[test]
+    fn suggests_known_call_apps_only() {
+        let call = identity(&[
+            ("application.name", "Slack"),
+            ("application.process.binary", "slack"),
+            ("media.name", "audio stream"),
+            ("media.class", "Stream/Output/Audio"),
+        ]);
+        assert!(call.is_suggested_call_app());
+        let music = identity(&[
+            ("application.name", "Spotify"),
+            ("application.process.binary", "spotify"),
+            ("media.name", "Song"),
+            ("media.class", "Stream/Output/Audio"),
+        ]);
+        assert!(!music.is_suggested_call_app());
+        let discord = identity(&[
+            ("application.name", "WEBRTC VoiceEngine"),
+            ("application.process.binary", "discord"),
+            ("media.class", "Stream/Output/Audio"),
+        ]);
+        assert!(discord.is_suggested_call_app());
     }
 
     #[test]

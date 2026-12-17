@@ -5,6 +5,7 @@
 
 #![allow(clippy::field_reassign_with_default, clippy::type_complexity, clippy::new_without_default)]
 
+pub mod applevel;
 pub mod config;
 pub mod engine;
 pub mod graph;

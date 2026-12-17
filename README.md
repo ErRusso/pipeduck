@@ -23,13 +23,21 @@ meter and a number of new features.
   microphone, or either, with separate sensitivity per source.
 - **Smooth fades** — configurable fade-down and fade-back times (smoothstep ramps in both
   directions).
-- **Settings window** (libadwaita) — live call and microphone level meters, sliders for every
-  tuning value that apply immediately, source pickers that show friendly app names ("Discord", not
-  "WEBRTC VoiceEngine"), profiles and a log of recent ducks and problems.
+- **Settings window** (libadwaita) — four tabs: *Home* (status, one on/off button, live call and
+  microphone meters, "Duck to" slider, fine tuning, profiles), *Sources*, *Apps* (never-duck list
+  and per-app levels) and *Activity* (recent ducks and problems). Changes apply immediately.
+  Source pickers show friendly app names ("Discord", not "WEBRTC VoiceEngine"). `Ctrl+T` turns
+  ducking on or off.
 - **Never-duck list** — apps (a music player you always want to hear) that are never moved to the
   virtual sink.
 - **Follows re-created streams** — apps such as Discord re-create their audio stream constantly;
   PipeDuck follows the new stream without rebuilding the routing, so there are no glitches.
+- **Per-app levels** — an app (for example a browser) can duck to its own volume instead of the
+  shared one. PipeDuck restores the app's own volume when ducking ends.
+- **Call app suggestions** — the call picker lists likely call apps (Discord, Zoom, Teams, Slack
+  and others) first and offers a one-click "Use …" row.
+- **Remote control** — `pipeduck toggle`, `on` and `off` control the running instance, for
+  example from a keyboard shortcut. Without a tray host the settings window opens with a notice.
 - **Tray icon** — StatusNotifierItem tray with an on/off toggle (left click), trigger and profile
   menus, and "Open settings".
 - **Notifications and autostart** — a desktop notification if audio could not be restored, and a
@@ -90,7 +98,10 @@ pipeduck                 # start the tray (default)
 pipeduck tray            # start the tray explicitly
 pipeduck settings        # start the tray and open the settings window (aliases: tune, tune-gui)
 pipeduck status          # show the configuration
-pipeduck sources         # list playback streams selectable as call audio
+pipeduck toggle          # turn ducking on or off in the running instance (also: on, off)
+pipeduck sources         # list playback streams selectable as call audio (* = looks like a call app)
+pipeduck app-level Firefox 60   # Firefox ducks to 60% instead of the shared level
+pipeduck app-level-remove Firefox
 pipeduck select-source 5 # save a playback stream by sink-input index
 pipeduck mic-sources     # list microphones
 pipeduck select-mic NAME # save a microphone by name ("default" for the system default)
@@ -180,6 +191,21 @@ stream can be picked manually.
 
 The configuration schema is compatible with pw-duck's `config.toml`; missing new keys receive the
 defaults above.
+
+### Per-app levels
+
+```toml
+[[app_level]]
+application_name = "Firefox"
+percent = 60
+```
+
+An app with a level is turned down (or up) in step with the shared duck, so it ends at `percent`
+while the call is active and returns to its own volume afterwards. Limits: the duck level must be
+above 0, and PipeDuck never raises a stream above 150%. A level far above the shared duck level may
+therefore not be reached. If you change an app's own volume while ducking, PipeDuck sets it back
+to the value it recorded when ducking began. Left/right balance is not kept: both channels return to the average volume. A crash while
+ducked can leave an app at its turned volume; restart PipeDuck or adjust the app.
 
 ### Profiles
 
