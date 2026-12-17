@@ -23,6 +23,7 @@ pub struct State {
     pub failing_moves: HashSet<u32>,
     pub fail_sink_inputs: bool,
     pub fail_volume: bool,
+    pub fail_input_volume: bool,
     pub fail_links: bool,
     pub fail_capture: bool,
     pub captures: Vec<Arc<CaptureCell>>,
@@ -122,7 +123,13 @@ impl MockGraph {
         let mut p = props(pairs);
         p.entry("media.class".into()).or_insert_with(|| "Stream/Output/Audio".into());
         p.entry("object.serial".into()).or_insert_with(|| format!("serial-{index}"));
-        self.state.lock().unwrap().inputs.push(SinkInput { index, sink, props: p });
+        self.state.lock().unwrap().inputs.push(SinkInput {
+            index,
+            sink,
+            props: p,
+            volume_centi: Some(10000),
+            channels: 2,
+        });
     }
 
     pub fn sink_of(&self, index: u32) -> Option<u32> {
@@ -200,6 +207,15 @@ impl Graph for MockGraph {
             bail!("simulated volume failure");
         }
         s.volumes.push((source_name.to_string(), percent));
+        Ok(())
+    }
+    fn set_sink_input_volume(&self, input: u32, _channels: u8, percent: f64) -> Result<()> {
+        let mut s = self.state.lock().unwrap();
+        if s.fail_input_volume {
+            bail!("simulated input volume failure");
+        }
+        let Some(i) = s.inputs.iter_mut().find(|i| i.index == input) else { bail!("no sink input #{input}") };
+        i.volume_centi = Some((percent * 100.0).round() as u32);
         Ok(())
     }
     fn ports(&self) -> Result<Vec<Port>> {

@@ -7,6 +7,7 @@
 //! * a virtual sink with streams that could not be moved is left alive;
 //! * the control tick never blocks on the audio server.
 
+use crate::applevel::AppLevelState;
 use crate::config::{Config, ConfiguredMic, ConfiguredSource, Settings, Trigger};
 use crate::graph::{Capture, CaptureTarget, Graph, Port, Sink, SinkInput, VirtualSink};
 use crate::identity::{configured_source_from_identity, source_label, AudioIdentity};
@@ -275,6 +276,9 @@ impl RouteSession {
         Ok(())
     }
 
+    pub fn virtual_index(&self) -> u32 {
+        self.virtual_index
+    }
     pub fn virtual_sink_name(&self) -> &str {
         &self.virtual_name
     }
@@ -837,6 +841,8 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
             config.never_duck.clone(),
         );
         let mut exclusions = exclusions;
+        let mut app_levels = config.app_levels.clone();
+        let mut level_state = AppLevelState::default();
 
         let degraded = |flag: &mut bool, msg: &str, on_event: &mut dyn FnMut(DuckEvent)| {
             if !*flag {
@@ -865,6 +871,9 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
                     {
                         end = End::SourceChanged;
                         break;
+                    }
+                    if fresh.app_levels != app_levels {
+                        app_levels = fresh.app_levels.clone();
                     }
                     if state.3 != last_config_state.3 {
                         exclusions.never_duck = state.3.clone();
@@ -1041,6 +1050,16 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
                 on_event(DuckEvent::VoiceActive { level, duck_percent: active.duck_percent });
             }
 
+            if !app_levels.is_empty() || !level_state.is_idle() {
+                level_state.apply(
+                    &*ctx.graph,
+                    &app_levels,
+                    session.virtual_index(),
+                    session.volume_percent(),
+                    f64::from(active.duck_percent),
+                );
+            }
+
             if !session.tick_ramp() {
                 degraded(
                     &mut volume_degraded,
@@ -1059,6 +1078,21 @@ pub fn run_until_stopped(ctx: &RunContext, on_event: &mut dyn FnMut(DuckEvent)) 
         let fade = ctx.settings.get().release_fade_ms.clamp(0, 400) as u32;
         if ducked || session.volume_percent() < 99.9 {
             session.ramp_to_blocking(100.0, fade);
+        }
+        // Give per-app streams their own volume back before the route is torn down.
+        let mut unrestored = level_state.restore_all(&*ctx.graph);
+        for _ in 0..5 {
+            if unrestored.is_empty() {
+                break;
+            }
+            std::thread::sleep(ctx.options.retry_interval);
+            unrestored = level_state.restore_all(&*ctx.graph);
+        }
+        if !unrestored.is_empty() {
+            on_event(DuckEvent::RestoreFailed(format!(
+                "could not restore the volume of stream(s) {}",
+                unrestored.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(", ")
+            )));
         }
         let cleanup = session.stop();
         drop(session);
@@ -1181,6 +1215,8 @@ mod tests {
             st.inputs.push(SinkInput {
                 index: 7,
                 sink: vindex,
+                volume_centi: None,
+                channels: 2,
                 props: props(&[
                     ("application.name", "Stranger"),
                     ("media.class", "Stream/Output/Audio"),
@@ -1278,6 +1314,8 @@ mod tests {
         let fuzzy = SinkInput {
             index: 1,
             sink: 1,
+            volume_centi: None,
+            channels: 2,
             props: props(&[
                 ("application.name", "WEBRTC VoiceEngine"),
                 ("application.process.binary", "discord"),
@@ -1287,6 +1325,8 @@ mod tests {
         let exact = SinkInput {
             index: 2,
             sink: 1,
+            volume_centi: None,
+            channels: 2,
             props: props(&[
                 ("application.name", "Discord"),
                 ("application.process.binary", "discord"),
@@ -1308,6 +1348,8 @@ mod tests {
         let mk = |i: u32, media: &str| SinkInput {
             index: i,
             sink: 1,
+            volume_centi: None,
+            channels: 2,
             props: props(&[
                 ("application.name", "Firefox"),
                 ("application.process.binary", "firefox"),
@@ -1396,6 +1438,95 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, DuckEvent::VoiceInactive { .. })));
         assert_eq!(g.sink_of(7), Some(1), "streams are back on the real sink");
         assert!(g.virtual_sinks().is_empty());
+    }
+
+    fn input_volume(g: &MockGraph, index: u32) -> Option<f64> {
+        g.state.lock().unwrap().inputs.iter().find(|i| i.index == index).and_then(|i| i.volume_percent())
+    }
+
+    fn app_level_config(percent: i32) -> Config {
+        let mut config = Config::default();
+        config.voice_source = Some(call_source());
+        config.settings.attack_fade_ms = 0;
+        config.settings.release_fade_ms = 0;
+        config.settings.hold_ms = 0;
+        config.app_levels.push(crate::config::AppLevel {
+            source: ConfiguredSource { application_name: Some("Spotify".into()), ..Default::default() },
+            percent,
+        });
+        config
+    }
+
+    #[test]
+    fn app_level_scales_the_stream_while_ducked_and_restores_it() {
+        let (g, _) = setup();
+        g.add_stream(9, 1, &[("application.name", "Browser")]);
+        // Global duck is 25%. Spotify should end at 20% overall: stream 80% x sink 25%.
+        let (stop, _store, handle) = run_in_thread(&g, app_level_config(20));
+        wait_until("capture", || !g.state.lock().unwrap().captures.is_empty());
+        let cap = g.state.lock().unwrap().captures[0].clone();
+        wait_until("routing", || g.sink_of(7) != Some(1) && g.sink_of(9) != Some(1));
+
+        cap.set_energy(0.5);
+        wait_until("duck", || g.last_volume() == Some(25.0));
+        wait_until("stream scaled", || input_volume(&g, 7) == Some(80.0));
+        assert_eq!(input_volume(&g, 9), Some(100.0), "apps without a level keep their volume");
+
+        cap.set_energy(0.0);
+        wait_until("release", || g.last_volume() == Some(100.0));
+        wait_until("stream restored", || input_volume(&g, 7) == Some(100.0));
+
+        cap.set_energy(0.5);
+        wait_until("second duck", || input_volume(&g, 7) == Some(80.0));
+        stop.store(true, Ordering::SeqCst);
+        let (_events, result) = handle.join().unwrap();
+        assert!(result.is_ok());
+        assert_eq!(input_volume(&g, 7), Some(100.0), "stopping while ducked restores the volume");
+        assert_eq!(g.sink_of(7), Some(1));
+    }
+
+    #[test]
+    fn app_level_keeps_records_when_streams_cannot_be_listed_and_refreshes_originals() {
+        use crate::applevel::AppLevelState;
+        let (g, dynamic) = setup();
+        let levels = vec![crate::config::AppLevel {
+            source: ConfiguredSource { application_name: Some("Spotify".into()), ..Default::default() },
+            percent: 20,
+        }];
+        let vindex = 5;
+        g.state.lock().unwrap().inputs.iter_mut().find(|i| i.index == 7).unwrap().sink = vindex;
+        let mut st = AppLevelState::default();
+        st.apply(&*dynamic, &levels, vindex, 25.0, 25.0);
+        assert_eq!(input_volume(&g, 7), Some(80.0));
+        // A listing failure must neither restore nor forget.
+        g.state.lock().unwrap().fail_sink_inputs = true;
+        assert_eq!(st.restore_all(&*dynamic), vec![7]);
+        g.state.lock().unwrap().fail_sink_inputs = false;
+        assert!(st.restore_all(&*dynamic).is_empty());
+        assert_eq!(input_volume(&g, 7), Some(100.0));
+        // After a full release the record is dropped; a user change is picked up next time.
+        st.apply(&*dynamic, &levels, vindex, 25.0, 25.0);
+        st.apply(&*dynamic, &levels, vindex, 100.0, 25.0);
+        assert!(st.is_idle());
+        g.state.lock().unwrap().inputs.iter_mut().find(|i| i.index == 7).unwrap().volume_centi = Some(6000);
+        st.apply(&*dynamic, &levels, vindex, 25.0, 25.0);
+        assert!(st.restore_all(&*dynamic).is_empty());
+        assert_eq!(input_volume(&g, 7), Some(60.0));
+    }
+
+    #[test]
+    fn app_level_restore_failure_is_reported() {
+        let (g, _) = setup();
+        let (stop, _store, handle) = run_in_thread(&g, app_level_config(20));
+        wait_until("capture", || !g.state.lock().unwrap().captures.is_empty());
+        let cap = g.state.lock().unwrap().captures[0].clone();
+        wait_until("routing", || g.sink_of(7) != Some(1));
+        cap.set_energy(0.5);
+        wait_until("stream scaled", || input_volume(&g, 7) == Some(80.0));
+        g.state.lock().unwrap().fail_input_volume = true;
+        stop.store(true, Ordering::SeqCst);
+        let (events, _result) = handle.join().unwrap();
+        assert!(events.iter().any(|e| matches!(e, DuckEvent::RestoreFailed(m) if m.contains("#7"))));
     }
 
     #[test]

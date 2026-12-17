@@ -58,6 +58,9 @@ impl Graph for Backend {
     fn set_source_volume(&self, source_name: &str, percent: f64) -> Result<()> {
         self.pulse.set_source_volume(source_name, percent)
     }
+    fn set_sink_input_volume(&self, input: u32, channels: u8, percent: f64) -> Result<()> {
+        self.pulse.set_sink_input_volume(input, channels, percent)
+    }
     fn ports(&self) -> Result<Vec<Port>> {
         self.pw.ports()
     }

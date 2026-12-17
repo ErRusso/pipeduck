@@ -150,6 +150,14 @@ pub struct Profile {
     pub mic_source: Option<ConfiguredMic>,
 }
 
+/// An app that ducks to its own level instead of the global one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppLevel {
+    pub source: ConfiguredSource,
+    /// Volume of this app while others are fully ducked, 0-100.
+    pub percent: i32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub settings: Settings,
@@ -159,6 +167,8 @@ pub struct Config {
     pub profiles: BTreeMap<String, Profile>,
     /// Streams that are never ducked (for example a music player you always want to hear).
     pub never_duck: Vec<ConfiguredSource>,
+    /// Apps that duck to their own level (see `AppLevel`).
+    pub app_levels: Vec<AppLevel>,
     /// Desktop notifications for restore failures and recoveries.
     pub notifications: bool,
 }
@@ -172,6 +182,7 @@ impl Default for Config {
             mic_source: None,
             profiles: BTreeMap::new(),
             never_duck: Vec::new(),
+            app_levels: Vec::new(),
             notifications: true,
         }
     }
@@ -286,6 +297,12 @@ impl Config {
                 config.never_duck.push(parse_source(t)?);
             }
         }
+        if let Some(arr) = root.get("app_level").and_then(Item::as_array_of_tables) {
+            for t in arr.iter() {
+                let percent = get_int(t, "percent")?.unwrap_or(100).clamp(0, 100);
+                config.app_levels.push(AppLevel { source: parse_source(t)?, percent });
+            }
+        }
         if let Some(v) = root.get("notifications").and_then(Item::as_bool) {
             config.notifications = v;
         }
@@ -387,6 +404,17 @@ impl Config {
                 arr.push(source_table(s));
             }
             root.insert("never_duck", Item::ArrayOfTables(arr));
+        }
+        if self.app_levels.is_empty() {
+            root.remove("app_level");
+        } else {
+            let mut arr = ArrayOfTables::new();
+            for a in &self.app_levels {
+                let mut t = source_table(&a.source);
+                t.insert("percent", value(i64::from(a.percent)));
+                arr.push(t);
+            }
+            root.insert("app_level", Item::ArrayOfTables(arr));
         }
         set_scalar(root, "notifications", Value::from(self.notifications));
 
@@ -707,6 +735,19 @@ application_name = "Zoom"
         let back = Config::parse(&c.serialize_into(None)).unwrap();
         assert_eq!(back.never_duck.len(), 1);
         assert_eq!(back.never_duck[0].application_name.as_deref(), Some("Spotify"));
+    }
+
+    #[test]
+    fn app_levels_round_trip_and_clamp() {
+        let mut c = Config::default();
+        c.app_levels.push(AppLevel {
+            source: ConfiguredSource { application_name: Some("Firefox".into()), ..Default::default() },
+            percent: 60,
+        });
+        let back = Config::parse(&c.serialize_into(None)).unwrap();
+        assert_eq!(back.app_levels, c.app_levels);
+        let text = "[[app_level]]\napplication_name = \"X\"\npercent = 900\n";
+        assert_eq!(Config::parse(text).unwrap().app_levels[0].percent, 100);
     }
 
     #[test]

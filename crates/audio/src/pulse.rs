@@ -248,7 +248,18 @@ impl Conn {
             let mut acc: Vec<SinkInput> = Vec::new();
             let _ = introspect.get_sink_input_info_list(move |r| match r {
                 ListResult::Item(i) => {
-                    acc.push(SinkInput { index: i.index, sink: i.sink, props: props_from(&i.proplist) })
+                    let avg = i.volume.avg().0;
+                    acc.push(SinkInput {
+                        index: i.index,
+                        sink: i.sink,
+                        props: props_from(&i.proplist),
+                        volume_centi: if i.has_volume {
+                            Some((f64::from(avg) / f64::from(Volume::NORMAL.0) * 10000.0).round() as u32)
+                        } else {
+                            None
+                        },
+                        channels: i.volume.len(),
+                    })
                 }
                 ListResult::End => {
                     s.snapshot.lock().unwrap_or_else(|e| e.into_inner()).inputs = std::mem::take(&mut acc);
@@ -427,6 +438,16 @@ impl Pulse {
             .map(|s| s.index)
             .ok_or_else(|| anyhow!("sink {sink_name} not found"))?;
         self.move_sink_input_to_index(input, index)
+    }
+
+    pub fn set_sink_input_volume(&self, input: u32, channels: u8, percent: f64) -> Result<()> {
+        let percent = percent.clamp(0.0, 150.0);
+        let raw = (percent / 100.0 * f64::from(Volume::NORMAL.0)).round() as u32;
+        let mut volumes = ChannelVolumes::default();
+        volumes.set(channels.max(1), Volume(raw));
+        self.operation("set-sink-input-volume", move |ctx, cb| {
+            let _ = ctx.introspect().set_sink_input_volume(input, &volumes, Some(cb));
+        })
     }
 
     pub fn set_source_volume(&self, source_name: &str, percent: f64) -> Result<()> {

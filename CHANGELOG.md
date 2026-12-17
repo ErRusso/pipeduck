@@ -6,8 +6,28 @@ All notable changes to PipeDuck are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-app duck levels: an app can duck to its own volume (`[[app_level]]` in the config, a
+  "Per-app levels" group in the settings window, `pipeduck app-level NAME PERCENT`). The app's own
+  volume is recorded first and restored when ducking ends.
+- `pipeduck toggle`, `on` and `off` control the running instance over D-Bus.
+- The call picker lists likely call apps first and offers a one-click "Use …" row; `pipeduck
+  sources` marks them with `*`.
+- Without a StatusNotifierItem tray host, PipeDuck keeps running, opens the settings window and
+  shows a notice, instead of exiting.
+
+### Fixed
+
+- The microphone level and mic ducking now work when no other app is recording: the microphone
+  capture is no longer passive, so it wakes an idle microphone.
+
 ### Changed
 
+- The settings window is redesigned (GNOME HIG): four tabs (Home, Sources, Apps, Activity) in the
+  header bar that move to a bottom bar in a narrow window, a large status card with one on/off
+  button, live level meters, a "Duck to" slider, profiles with a save dialog, undo toasts instead
+  of confirmations, and a main menu with Start at Login, Notifications and About. Needs GTK 4.10+.
 - New logo, application icon, symbolic icon and tray icons: one bent pipe that forms a duck. The
   artwork now has SVG sources.
 

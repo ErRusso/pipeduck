@@ -182,7 +182,7 @@ mod tests {
         let mut props = Props::new();
         props.insert("object.serial".into(), serial.into());
         props.insert("application.name".into(), format!("app{index}"));
-        SinkInput { index, sink, props }
+        SinkInput { index, sink, props, volume_centi: None, channels: 2 }
     }
 
     fn port(id: u32, node: &str, name: &str, dir: Direction, ch: &str) -> Port {

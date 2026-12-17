@@ -94,6 +94,12 @@ enum Cmd {
     /// Like `tray`, and open the settings window right away
     #[command(alias = "tune-gui", alias = "tune")]
     Settings(#[command(flatten)] Tuning),
+    /// Turn ducking on or off in the running instance
+    Toggle,
+    /// Turn ducking on in the running instance
+    On,
+    /// Turn ducking off in the running instance
+    Off,
     /// Show the configuration and what is currently detected
     Status,
     /// List playback streams that can be chosen as the voice call
@@ -112,6 +118,10 @@ enum Cmd {
     ProfileSelect { name: String },
     /// Delete a profile
     ProfileDelete { name: String },
+    /// Give an app its own duck level, 0-100 (NAME as shown by `sources`)
+    AppLevel { name: String, percent: i32 },
+    /// Remove an app's own duck level
+    AppLevelRemove { name: String },
     /// Send a test desktop notification
     #[command(hide = true)]
     NotifyTest,
@@ -167,12 +177,71 @@ fn run() -> Result<()> {
             let quit = Arc::new(AtomicBool::new(false));
             let q2 = quit.clone();
             ctrlc::set_handler(move || q2.store(true, Ordering::SeqCst))?;
-            let handle = tray::start(ctl.clone(), quit.clone())?;
-            ui::run(ctl.clone(), graph, quit, open);
+            let handle = match tray::start(ctl.clone(), quit.clone()) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    // No tray host (for example GNOME without an AppIndicator extension).
+                    // Keep running: the settings window and `pipeduck toggle` still work.
+                    log::warn!("{e:#}");
+                    eprintln!("pipeduck: {e:#}; continuing with the settings window only");
+                    None
+                }
+            };
+            ui::set_tray_active(handle.is_some());
+            ui::run(ctl.clone(), graph, quit, open || handle.is_none());
             if !ctl.shutdown() {
                 eprintln!("pipeduck: cleanup did not finish; check for a leftover pipeduck sink");
             }
-            handle.shutdown();
+            if let Some(h) = handle {
+                h.shutdown();
+            }
+        }
+        Cmd::Toggle | Cmd::On | Cmd::Off => {
+            let action = match cli_cmd {
+                Cmd::Toggle => ui::ACTION_TOGGLE,
+                Cmd::On => ui::ACTION_ON,
+                _ => ui::ACTION_OFF,
+            };
+            if !ui::send_action(action) {
+                bail!("pipeduck is not running; start it with `pipeduck tray` first");
+            }
+        }
+        Cmd::AppLevel { name, percent } => {
+            if !(0..=100).contains(&percent) {
+                bail!("percent must be between 0 and 100");
+            }
+            // Prefer a stream that is playing now: it gives the most exact identity.
+            let live = backend().ok().and_then(|g| {
+                g.sink_inputs()
+                    .ok()?
+                    .into_iter()
+                    .map(|i| i.identity())
+                    .find(|id| id.is_playback_stream() && display_name(id).eq_ignore_ascii_case(&name))
+            });
+            let source = match live {
+                Some(id) => configured_source_from_identity(&display_name(&id), &id),
+                None => pipeduck_core::config::ConfiguredSource {
+                    label: Some(name.clone()),
+                    application_name: Some(name.clone()),
+                    ..Default::default()
+                },
+            };
+            Config::update(|c| {
+                c.app_levels.retain(|a| a.source.display() != source.display());
+                c.app_levels.push(pipeduck_core::config::AppLevel { source: source.clone(), percent });
+            })?;
+            println!("{} ducks to {percent}%", source.display());
+        }
+        Cmd::AppLevelRemove { name } => {
+            let removed = Config::update(|c| {
+                let before = c.app_levels.len();
+                c.app_levels.retain(|a| !a.source.display().eq_ignore_ascii_case(&name));
+                before != c.app_levels.len()
+            })?;
+            if !removed {
+                bail!("no app level for '{name}'");
+            }
+            println!("removed the level for {name}");
         }
         Cmd::NotifyTest => ui::notify_test(),
         Cmd::ConfigPath => println!("{}", paths::config_path()?.display()),
@@ -198,6 +267,9 @@ fn run() -> Result<()> {
             if let Some(p) = &c.active_profile {
                 println!("profile:  {p}");
             }
+            for a in &c.app_levels {
+                println!("app level: {} -> {}%", a.source.display(), a.percent);
+            }
             if !c.never_duck.is_empty() {
                 println!("never duck: {}", c.never_duck.iter().map(|s| s.display()).collect::<Vec<_>>().join(", "));
             }
@@ -205,7 +277,8 @@ fn run() -> Result<()> {
         Cmd::Sources => {
             let g = backend()?;
             for i in g.sink_inputs()?.iter().filter(|i| i.identity().is_playback_stream()) {
-                println!("{:>4}  {}", i.index, display_name(&i.identity()));
+                let mark = if i.identity().is_suggested_call_app() { '*' } else { ' ' };
+                println!("{:>4} {mark} {}", i.index, display_name(&i.identity()));
             }
         }
         Cmd::SelectSource { index } => {
